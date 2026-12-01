@@ -586,11 +586,12 @@ namespace S7CommPlusDriver.Tests
         [Fact]
         public async Task DisconnectTimeoutReportsErrorAndCompletesCleanup()
         {
+            var finishDisconnect = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var fake = new FakeS7CommPlusSession
             {
                 DisconnectHandler = _ =>
                 {
-                    Task.Delay(250).Wait();
+                    finishDisconnect.Task.GetAwaiter().GetResult();
                     return 0;
                 }
             };
@@ -599,7 +600,14 @@ namespace S7CommPlusDriver.Tests
             var errors = new List<S7CommPlusException>();
             client.CommunicationError += (_, args) => errors.Add(args.Exception);
 
-            await client.DisconnectAsync();
+            try
+            {
+                await client.DisconnectAsync();
+            }
+            finally
+            {
+                finishDisconnect.TrySetResult(true);
+            }
 
             var error = Assert.IsType<S7CommPlusTimeoutException>(Assert.Single(errors));
             Assert.Equal("Disconnect", error.Operation);
@@ -636,20 +644,27 @@ namespace S7CommPlusDriver.Tests
         [Fact]
         public async Task RequestTimeoutIsTypedFailure()
         {
+            var finishBrowse = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var fake = new FakeS7CommPlusSession
             {
                 BrowseVariablesHandler = () =>
                 {
-                    Task.Delay(200).Wait();
+                    finishBrowse.Task.GetAwaiter().GetResult();
                     return (0, new List<VarInfo>());
                 }
             };
             var client = CreateClient(fake, requestTimeoutMs: 20);
 
-            var ex = await Assert.ThrowsAsync<S7CommPlusTimeoutException>(() => client.BrowseAsync());
-
-            Assert.Equal("Browse", ex.Operation);
-            Assert.True(ex.IsTransient);
+            try
+            {
+                var ex = await Assert.ThrowsAsync<S7CommPlusTimeoutException>(() => client.BrowseAsync());
+                Assert.Equal("Browse", ex.Operation);
+                Assert.True(ex.IsTransient);
+            }
+            finally
+            {
+                finishBrowse.TrySetResult(true);
+            }
         }
 
         [Fact]

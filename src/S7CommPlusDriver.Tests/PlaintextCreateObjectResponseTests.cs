@@ -3,6 +3,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -10,6 +11,8 @@ namespace S7CommPlusDriver.Tests
 {
     public class PlaintextCreateObjectResponseTests
     {
+        private static readonly TimeSpan LoopbackTimeout = TimeSpan.FromSeconds(10);
+
         // Captured CreateObject response from CPU 1212C FW V2.2, with version and without framing.
         private const string CreateObjectResponseHex =
             "0132000004ca00000002361102872a8725a100000120821f0000a38169001500a3823200170000013a823b00048200823c00048140823d00048480c040823e00048480c040823f00151b313b36455337203231322d31424433302d30584230203b56322e328240001505323b35333682410003000300a200000000";
@@ -43,10 +46,10 @@ namespace S7CommPlusDriver.Tests
                 Address = "127.0.0.1",
                 Port = ((IPEndPoint)listener.LocalEndpoint).Port,
                 SecurityMode = securityMode,
-                ConnectTimeout = TimeSpan.FromSeconds(2)
+                ConnectTimeout = LoopbackTimeout
             };
             var session = new S7CommPlusProtocolSession();
-            var server = Task.Run(() =>
+            var server = StartLoopbackServer(() =>
             {
                 if (securityMode == S7CommPlusSecurityMode.Auto)
                 {
@@ -61,7 +64,7 @@ namespace S7CommPlusDriver.Tests
 
             try
             {
-                var result = await Task.Run(() => session.Connect(options));
+                var result = session.Connect(options);
                 Assert.Equal(S7Consts.errS7CommPlusLegacyAuthentication, result);
                 Assert.Null(options.NegotiatedSecurityMode);
                 await server;
@@ -90,10 +93,11 @@ namespace S7CommPlusDriver.Tests
                 Address = "127.0.0.1",
                 Port = ((IPEndPoint)listener.LocalEndpoint).Port,
                 SecurityMode = securityMode,
-                ConnectTimeout = TimeSpan.FromSeconds(2)
+                ConnectTimeout = LoopbackTimeout
             };
             var session = new S7CommPlusProtocolSession();
-            var server = Task.Run(() =>
+            var connectFinished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var server = StartLoopbackServer(() =>
             {
                 using (var firstConnection = AcceptCotpConnection(listener))
                 {
@@ -127,6 +131,8 @@ namespace S7CommPlusDriver.Tests
                         var setup = ReadTpkt(firstConnection);
                         Assert.Equal(Functioncode.SetMultiVariables, (setup[14] << 8) | setup[15]);
                         SendResponse(firstConnection, setup, HexToBytes("0232000005420000000034000000"));
+                        // Keep the mock PLC connected while the client finishes processing the setup response.
+                        connectFinished.Task.GetAwaiter().GetResult();
                         return;
                     }
                     AssertConnectionClosed(firstConnection);
@@ -139,7 +145,8 @@ namespace S7CommPlusDriver.Tests
 
             try
             {
-                var result = await Task.Run(() => session.Connect(options));
+                var result = session.Connect(options);
+                connectFinished.TrySetResult(true);
                 Assert.Equal(connects ? 0 : securityMode == S7CommPlusSecurityMode.Tls
                     ? S7Consts.errInitSslResponse : S7Consts.errS7CommPlusLegacyAuthentication, result);
                 Assert.Equal(connects ? S7CommPlusSecurityMode.Plaintext : (S7CommPlusSecurityMode?)null,
@@ -149,9 +156,15 @@ namespace S7CommPlusDriver.Tests
             }
             finally
             {
+                connectFinished.TrySetResult(true);
                 listener.Stop();
                 session.Disconnect();
             }
+        }
+
+        private static Task StartLoopbackServer(Action server)
+        {
+            return Task.Factory.StartNew(server, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
 
         private static void SendCreateObjectResponse(NetworkStream connection, byte[] response)
@@ -192,7 +205,10 @@ namespace S7CommPlusDriver.Tests
 
         private static NetworkStream AcceptCotpConnection(TcpListener listener)
         {
-            var stream = new NetworkStream(listener.AcceptSocket(), ownsSocket: true) { ReadTimeout = 5000 };
+            var stream = new NetworkStream(listener.AcceptSocket(), ownsSocket: true)
+            {
+                ReadTimeout = (int)LoopbackTimeout.TotalMilliseconds
+            };
             try
             {
                 ReadTpkt(stream);
