@@ -1999,6 +1999,15 @@ namespace S7CommPlusDriver.ClientApi
         public override void ProcessReadResult(object valueObj, ulong error)
         {
             LastReadError = error;
+            // A DTL array element addressed individually is answered with the array flag set and exactly one packed element.
+            if (valueObj is ValueStructArray singleElementArray)
+            {
+                var elements = singleElementArray.GetValue();
+                if (elements.Length == 1)
+                {
+                    valueObj = elements[0];
+                }
+            }
             if (CheckErrorAndType(error, valueObj, typeof(ValueStruct)) == 0)
             {
                 var struct_val = (ValueStruct)valueObj;
@@ -2015,24 +2024,17 @@ namespace S7CommPlusDriver.ClientApi
                 // 7: SECOND, USInt
                 // 8, 9, 10, 11: NANOSECOND, UDInt
 
-                // Use the default timestamp, or refresh it from browsing the plc, or from reading dtl first
-                DTLInterfaceTimestamp = struct_val.PackedStructInterfaceTimestamp;
-
-                if (struct_val.GetValue() == 0x02000043)
+                if (struct_val.GetValue() == ValueStruct.DtlTypeId
+                    && struct_val.TryGetStructElement(ValueStruct.DtlTypeId, out var element)
+                    && element is ValueByteArray packed
+                    && packed.GetValue().Length == ValueStruct.DtlSize)
                 {
-                    var elem = struct_val.GetStructElement(0x02000043);
-                    if (elem.GetType() == typeof(ValueByteArray))
-                    {
-                        var barr = ((ValueByteArray)elem).GetValue();
-                        int year = (int)barr[0] * 256 + (int)barr[1];
-                        ValueNanosecond = (uint)barr[8] * 16777216 + (uint)barr[9] * 65536 + (uint)barr[10] * 256 + (uint)barr[11];
-                        Value = new DateTime(year, barr[2], barr[3], barr[5], barr[6], barr[7]);
-                        Quality = PlcTagQC.TAG_QUALITY_GOOD;
-                    }
-                    else
-                    {
-                        Quality = PlcTagQC.TAG_QUALITY_BAD;
-                    }
+                    var barr = packed.GetValue();
+                    int year = (int)barr[0] * 256 + (int)barr[1];
+                    ValueNanosecond = (uint)barr[8] * 16777216 + (uint)barr[9] * 65536 + (uint)barr[10] * 256 + (uint)barr[11];
+                    Value = new DateTime(year, barr[2], barr[3], barr[5], barr[6], barr[7]);
+                    DTLInterfaceTimestamp = struct_val.PackedStructInterfaceTimestamp;
+                    Quality = PlcTagQC.TAG_QUALITY_GOOD;
                 }
                 else
                 {
@@ -2047,9 +2049,17 @@ namespace S7CommPlusDriver.ClientApi
 
         internal override PValue GetWriteValue()
         {
-            var struct_val = new ValueStruct(0x02000043); // 0x02000043 = TI_LIB.SimpleType.67 -> DTL Systemdatatype
-            struct_val.PackedStructInterfaceTimestamp = DTLInterfaceTimestamp;
-            var barr = new byte[12];
+            var struct_val = new ValueStruct(ValueStruct.DtlTypeId)
+            {
+                PackedStructInterfaceTimestamp = DTLInterfaceTimestamp
+            };
+            struct_val.AddStructElement(ValueStruct.DtlTypeId, new ValueByteArray(GetPackedValueBytes()));
+            return struct_val;
+        }
+
+        internal byte[] GetPackedValueBytes()
+        {
+            var barr = new byte[ValueStruct.DtlSize];
             barr[0] = (byte)(Value.Year >> 8);
             barr[1] = (byte)Value.Year;
             barr[2] = (byte)Value.Month;
@@ -2062,8 +2072,7 @@ namespace S7CommPlusDriver.ClientApi
             barr[9] = (byte)(ValueNanosecond >> 16);
             barr[10] = (byte)(ValueNanosecond >> 8);
             barr[11] = (byte)(ValueNanosecond);
-            struct_val.AddStructElement(0x02000043, new ValueByteArray(barr));
-            return struct_val;
+            return barr;
         }
 
         public override string ToString()
@@ -2742,8 +2751,8 @@ namespace S7CommPlusDriver.ClientApi
     }
 
     /// <summary>
-    /// Represents an array of Siemens DTL values. DTL arrays are transferred as individually addressed packed structures because
-    /// controllers do not consistently accept the array declaration address itself.
+    /// Represents an array of Siemens DTL values. The declaration address uses one packed payload, and symbolic
+    /// aggregate operations can use individually addressed elements for controller compatibility.
     /// </summary>
     public class PlcTagDTLArray : PlcTag
     {
@@ -2809,13 +2818,25 @@ namespace S7CommPlusDriver.ClientApi
         internal override PValue GetWriteValue()
         {
             NormalizeAndValidateCompanionArrays();
-            var structValues = new ValueStruct[Value.Length];
+            if (Value.Length == 0)
+            {
+                return new ValueStructArray(Array.Empty<ValueStruct>());
+            }
+
+            var firstElement = CreateElementForWrite(0);
+            var timestamp = firstElement.DTLInterfaceTimestamp;
+            var payload = new byte[checked(Value.Length * ValueStruct.DtlSize)];
             for (var index = 0; index < Value.Length; index++)
             {
-                var elementTag = CreateElementForWrite(index);
-                structValues[index] = (ValueStruct)elementTag.GetWriteValue();
+                var elementTag = index == 0 ? firstElement : CreateElementForWrite(index);
+                if (elementTag.DTLInterfaceTimestamp != timestamp)
+                {
+                    throw new InvalidOperationException($"A packed write for DTL array tag '{Name}' requires the same interface timestamp for every element.");
+                }
+                var bytes = elementTag.GetPackedValueBytes();
+                bytes.CopyTo(payload, index * ValueStruct.DtlSize);
             }
-            return new ValueStructArray(structValues);
+            return new ValueStructArray(timestamp, payload);
         }
 
         internal override void CompleteAggregateRead(ulong itemError)

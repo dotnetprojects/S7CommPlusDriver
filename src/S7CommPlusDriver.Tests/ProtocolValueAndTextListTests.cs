@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using S7CommPlusDriver.ClientApi;
 using Xunit;
 
 namespace S7CommPlusDriver.Tests
@@ -149,6 +150,105 @@ namespace S7CommPlusDriver.Tests
             using var output = new MemoryStream();
             value.Serialize(output);
             Assert.Equal(bytes, output.ToArray());
+        }
+
+        [Fact]
+        public void CountedStructArrayCanStartWithThePackedDtlTypeId()
+        {
+            var bytes = new byte[]
+            {
+                0x10, Datatype.Struct, 0x02,
+                0x00, 0x00, 0x43, 0x00, 0x00,
+                0x00, 0x00, 0x01, 0x00,
+                0x01, 0x00, Datatype.UDInt, 0x07, 0x00
+            };
+
+            using var input = new MemoryStream(bytes);
+            var values = Assert.IsType<ValueStructArray>(PValue.Deserialize(input)).GetValue();
+
+            Assert.Equal(2, values.Length);
+            Assert.Equal(0x4300u, values[0].GetValue());
+            Assert.Equal(0x100u, values[1].GetValue());
+            Assert.Equal(7u, Assert.IsType<ValueUDInt>(values[1].GetStructElement(1)).GetValue());
+            Assert.Equal(input.Length, input.Position);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void PackedDtlArrayReadsAllElementsAndWritesOnePackedPayload(bool singleElement)
+        {
+            var bytes = new byte[]
+            {
+                0x10, Datatype.Struct, 0x02, 0x00, 0x00, 0x43,
+                0x10, 0xFF, 0x4A, 0xD6, 0xDF, 0xD5, 0x77, 0x4C,
+                0x88, 0x02, 0x0C, singleElement ? (byte)0x0C : (byte)0x18,
+                0x07, 0xE8, 0x02, 0x1D, 0x00, 0x0C, 0x22, 0x38, 0x07, 0x5B, 0xCD, 0x15,
+                0x07, 0xE9, 0x03, 0x01, 0x00, 0x17, 0x3B, 0x3A, 0x3A, 0xDE, 0x68, 0xB1
+            };
+            if (singleElement)
+            {
+                Array.Resize(ref bytes, bytes.Length - 12);
+            }
+            using var input = new MemoryStream();
+            input.Write(bytes, 0, bytes.Length);
+            new ValueUDInt(42).Serialize(input);
+            input.Position = 0;
+            var value = Assert.IsType<ValueStructArray>(PValue.Deserialize(input));
+            Assert.Equal(42u, Assert.IsType<ValueUDInt>(PValue.Deserialize(input)).GetValue());
+
+            var tag = new ClientApi.PlcTagDTLArray("DB.Dtls", new ItemAddress(), Softdatatype.S7COMMP_SOFTDATATYPE_DTL);
+            tag.ProcessReadResult(value, 0);
+
+            Assert.Equal(PlcTagQC.TAG_QUALITY_GOOD, tag.Quality);
+            var firstDate = new DateTime(2024, 2, 29, 12, 34, 56);
+            Assert.Equal(singleElement ? new[] { firstDate } : new[] { firstDate, new DateTime(2025, 3, 1, 23, 59, 58) }, tag.Value);
+            Assert.Equal(singleElement ? new uint[] { 123456789 } : new uint[] { 123456789, 987654321 }, tag.ValueNanosecond);
+            Assert.All(tag.DTLInterfaceTimestamps, timestamp => Assert.Equal(0x10ff4ad6dfd5774cUL, timestamp));
+
+            var indexedTag = new ClientApi.PlcTagDTL("DB.Dtls[0]", new ItemAddress(), Softdatatype.S7COMMP_SOFTDATATYPE_DTL);
+            indexedTag.ProcessReadResult(value, 0);
+            Assert.Equal(singleElement ? PlcTagQC.TAG_QUALITY_GOOD : PlcTagQC.TAG_QUALITY_BAD, indexedTag.Quality);
+            if (singleElement)
+            {
+                Assert.Equal(firstDate, indexedTag.Value);
+                Assert.Equal(123456789u, indexedTag.ValueNanosecond);
+            }
+
+            using var output = new MemoryStream();
+            Assert.Equal(bytes.Length, value.Serialize(output));
+            Assert.Equal(bytes, output.ToArray());
+            output.SetLength(0);
+            Assert.Equal(bytes.Length, tag.GetWriteValue().Serialize(output));
+            Assert.Equal(bytes, output.ToArray());
+        }
+
+        [Theory]
+        [InlineData(11)]
+        [InlineData(13)]
+        public void PackedDtlArrayRejectsPartialOrTruncatedElements(byte payloadLength)
+        {
+            using var input = new MemoryStream(new byte[]
+            {
+                0x10, Datatype.Struct, 0x02, 0x00, 0x00, 0x43,
+                0x10, 0xFF, 0x4A, 0xD6, 0xDF, 0xD5, 0x77, 0x4C,
+                0x88, 0x02, 0x0C, payloadLength,
+                0x07, 0xE8, 0x02, 0x1D, 0x00, 0x0C, 0x22, 0x38, 0x07, 0x5B, 0xCD, 0x15
+            });
+
+            Assert.Throws<InvalidDataException>(() => PValue.Deserialize(input));
+        }
+
+        [Fact]
+        public void PackedDtlArrayRejectsDifferentInterfaceTimestampsForAWholeArrayWrite()
+        {
+            var tag = new ClientApi.PlcTagDTLArray("DB.Dtls", new ItemAddress(), Softdatatype.S7COMMP_SOFTDATATYPE_DTL)
+            {
+                Value = new[] { new DateTime(2024, 2, 29), new DateTime(2025, 3, 1) },
+                DTLInterfaceTimestamps = new ulong[] { 11, 22 }
+            };
+
+            Assert.Throws<InvalidOperationException>(() => tag.GetWriteValue());
         }
 
         [Fact]

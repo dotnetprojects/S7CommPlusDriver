@@ -162,6 +162,39 @@ namespace S7CommPlusDriver.Tests
         }
 
         [Fact]
+        public async Task AggregateDtlWriteUsesIndexedScalarsWithTheirOwnInterfaceTimestamps()
+        {
+            const uint datatype = Softdatatype.S7COMMP_SOFTDATATYPE_DTL;
+            var tag = Assert.IsType<PlcTagDTLArray>(CreateAggregateTag(datatype, "DB.Dtls", "8A0E0001.12"));
+            tag.Value = new[] { new DateTime(2024, 2, 29), new DateTime(2025, 3, 1) };
+            tag.ValueNanosecond = new uint[] { 123_456_789, 987_654_321 };
+            tag.DTLInterfaceTimestamps = new ulong[] { 11, 22 };
+            var fake = new FakeS7CommPlusSession
+            {
+                WriteHandler = (addresses, values) =>
+                {
+                    Assert.Equal(new[] { "8A0E0001.12.0.1", "8A0E0001.12.1.1" }, addresses.Select(address => address.GetAccessString()));
+                    for (int index = 0; index < values.Count; index++)
+                    {
+                        var packed = Assert.IsType<ValueStruct>(values[index]);
+                        Assert.False(packed.IsArray());
+                        var element = new PlcTagDTL("element", addresses[index], datatype);
+                        element.ProcessReadResult(packed, 0);
+                        Assert.Equal(tag.Value[index], element.Value);
+                        Assert.Equal(tag.ValueNanosecond[index], element.ValueNanosecond);
+                        Assert.Equal(tag.DTLInterfaceTimestamps[index], element.DTLInterfaceTimestamp);
+                    }
+                    return (0, new List<ulong> { 0, 0 });
+                },
+            };
+            var client = CreateClient(fake, writeEnabled: true);
+
+            var result = await client.WriteAsync(new[] { tag });
+
+            Assert.True(Assert.Single(result.Items).IsSuccess);
+        }
+
+        [Fact]
         public async Task AggregateWriteCopiesParentArrayAndSplitsExpandedElements()
         {
             var writtenValues = new List<uint>();
