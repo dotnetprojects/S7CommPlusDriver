@@ -1999,6 +1999,15 @@ namespace S7CommPlusDriver.ClientApi
         public override void ProcessReadResult(object valueObj, ulong error)
         {
             LastReadError = error;
+            // A DTL array element addressed individually is answered with the array flag set and exactly one packed element.
+            if (valueObj is ValueStructArray singleElementArray)
+            {
+                var elements = singleElementArray.GetValue();
+                if (elements.Length == 1)
+                {
+                    valueObj = elements[0];
+                }
+            }
             if (CheckErrorAndType(error, valueObj, typeof(ValueStruct)) == 0)
             {
                 var struct_val = (ValueStruct)valueObj;
