@@ -3493,11 +3493,12 @@ namespace S7CommPlusDriver
     }
 
     /// <summary>
-    /// Represents a counted sequence of Struct payloads used by PLC lifecycle and alarm notifications.
+    /// Represents counted Struct arrays and packed DTL arrays.
     /// </summary>
     internal sealed class ValueStructArray : PValue
     {
         private readonly ValueStruct[] _values;
+        private readonly ValueStruct _packedDtl;
 
         internal ValueStructArray(ValueStruct[] values) : this(values, FLAGS_ARRAY)
         {
@@ -3514,13 +3515,54 @@ namespace S7CommPlusDriver
             DatatypeFlags = flags;
         }
 
+        internal ValueStructArray(ulong interfaceTimestamp, byte[] payload)
+            : this(new ValueStruct(ValueStruct.DtlTypeId)
+            {
+                PackedStructInterfaceTimestamp = interfaceTimestamp,
+                PackedStructTransportFlags = (uint)(ValueStruct.PackedStructTransportFlagBits.AlwaysSet
+                    | ValueStruct.PackedStructTransportFlagBits.Count2Present),
+                PackedStructFirstCount = ValueStruct.DtlSize,
+            }, FLAGS_ARRAY)
+        {
+            _packedDtl.AddStructElement(ValueStruct.DtlTypeId, new ValueByteArray(payload));
+        }
+
+        private ValueStructArray(ValueStruct packedDtl, byte flags)
+        {
+            _packedDtl = packedDtl;
+            DatatypeFlags = flags;
+        }
+
         /// <summary>
         /// Gets a defensive copy of the decoded Struct values.
         /// </summary>
-        internal ValueStruct[] GetValue() => (ValueStruct[])_values.Clone();
+        internal ValueStruct[] GetValue()
+        {
+            if (_packedDtl == null)
+            {
+                return (ValueStruct[])_values.Clone();
+            }
+
+            var bytes = ((ValueByteArray)_packedDtl.GetStructElement(ValueStruct.DtlTypeId)).GetValue();
+            var elements = new ValueStruct[bytes.Length / ValueStruct.DtlSize];
+            for (int index = 0; index < elements.Length; index++)
+            {
+                var part = new byte[ValueStruct.DtlSize];
+                Array.Copy(bytes, index * part.Length, part, 0, part.Length);
+                var element = new ValueStruct(ValueStruct.DtlTypeId)
+                {
+                    PackedStructInterfaceTimestamp = _packedDtl.PackedStructInterfaceTimestamp,
+                    PackedStructTransportFlags = _packedDtl.PackedStructTransportFlags
+                        & ~(uint)ValueStruct.PackedStructTransportFlagBits.Count2Present
+                };
+                element.AddStructElement(ValueStruct.DtlTypeId, new ValueByteArray(part));
+                elements[index] = element;
+            }
+            return elements;
+        }
 
         /// <summary>
-        /// Writes a single array header followed by each bare Struct payload.
+        /// Writes a single array header followed by the packed payload or the counted Struct entries.
         /// </summary>
         /// <param name="buffer">Destination protocol stream.</param>
         /// <returns>Number of bytes written.</returns>
@@ -3528,6 +3570,10 @@ namespace S7CommPlusDriver
         {
             var ret = S7p.EncodeByte(buffer, DatatypeFlags);
             ret += S7p.EncodeByte(buffer, Datatype.Struct);
+            if (_packedDtl != null)
+            {
+                return ret + _packedDtl.SerializePayload(buffer, disableVlq: false);
+            }
             ret += S7p.EncodeUInt32Vlq(buffer, (uint)_values.Length);
             foreach (var value in _values)
             {
@@ -3545,17 +3591,16 @@ namespace S7CommPlusDriver
         /// <returns>The decoded Struct array.</returns>
         internal static ValueStructArray Deserialize(Stream buffer, byte flags, bool disableVlq)
         {
-            // Arrays of packed system types (e.g. Array of DTL) carry NO element count. Instead a single packed struct
-            // follows directly (ID, interface timestamp, transport flags with Count2Present, element size, total size,
-            // payload), e.g. "10 17 | 02 00 00 43 | <ts 8> | 88 02 | 0C | 0C | <12 bytes>".
-            if (ValueStruct.PeekPackedStructId(buffer))
+            // The packed DTL form begins with a type ID instead of an array count.
+            if (HasPackedDtlHeader(buffer, disableVlq))
             {
                 var packed = ValueStruct.Deserialize(buffer, flags, disableVlq);
-                if (!packed.TrySplitPackedArray(out var elements))
+                var payload = (ValueByteArray)packed.GetStructElement(ValueStruct.DtlTypeId);
+                if (payload.GetValue().Length % ValueStruct.DtlSize != 0)
                 {
-                    elements = new[] { packed };
+                    throw new InvalidDataException("Packed DTL array payload is not a multiple of the DTL element size.");
                 }
-                return new ValueStructArray(elements, flags);
+                return new ValueStructArray(packed, flags);
             }
 
             uint count;
@@ -3568,6 +3613,11 @@ namespace S7CommPlusDriver
                 S7p.DecodeUInt32Vlq(buffer, out count);
             }
 
+            int minimumStructSize = disableVlq ? 8 : 5;
+            if (buffer.CanSeek && count > (buffer.Length - buffer.Position) / minimumStructSize)
+            {
+                throw new InvalidDataException("Struct array count exceeds the remaining payload.");
+            }
             var values = new ValueStruct[count];
             for (var index = 0; index < count; index++)
             {
@@ -3575,10 +3625,49 @@ namespace S7CommPlusDriver
             }
             return new ValueStructArray(values, flags);
         }
+
+        private static bool HasPackedDtlHeader(Stream buffer, bool disableVlq)
+        {
+            if (!buffer.CanSeek || buffer.Length - buffer.Position < (disableVlq ? 20 : 14))
+            {
+                return false;
+            }
+
+            long position = buffer.Position;
+            try
+            {
+                // A counted array's first bytes can also look like the type ID. Check the flags and DTL width.
+                S7p.DecodeUInt32(buffer, out var typeId);
+                if (typeId != ValueStruct.DtlTypeId)
+                {
+                    return false;
+                }
+                buffer.Position += sizeof(ulong);
+                var knownFlags = ValueStruct.PackedStructTransportFlagBits.ClassicNonoptimizedOffsets
+                    | ValueStruct.PackedStructTransportFlagBits.AlwaysSet
+                    | ValueStruct.PackedStructTransportFlagBits.Count2Present;
+                ValueStruct.DecodePackedCounter(buffer, disableVlq, out var transportFlags);
+                return (transportFlags & (uint)ValueStruct.PackedStructTransportFlagBits.AlwaysSet) != 0
+                    && (transportFlags & ~(uint)knownFlags) == 0
+                    && ValueStruct.DecodePackedCounter(buffer, disableVlq, out var elementSize) != 0
+                    && elementSize == ValueStruct.DtlSize;
+            }
+            catch (InvalidDataException)
+            {
+                return false;
+            }
+            finally
+            {
+                buffer.Position = position;
+            }
+        }
     }
 
     internal class ValueStruct : PValue
     {
+        internal const uint DtlTypeId = 0x02000043;
+        internal const int DtlSize = 12;
+
         UInt32 Value;
         private Dictionary<uint, PValue> Elements = new Dictionary<uint, PValue>();
         /// <summary>
@@ -3598,64 +3687,9 @@ namespace S7CommPlusDriver
             return (id > 0x90000000 && id < 0x9fffffff) || (id > 0x02000000 && id < 0x02ffffff);
         }
 
-        /// <summary>
-        /// Checks without consuming whether the next 4 bytes form a packed struct type ID (e.g. 0x02000043 for DTL).
-        /// </summary>
-        /// <param name="buffer">Source protocol stream; must be seekable, otherwise false is returned.</param>
-        internal static bool PeekPackedStructId(Stream buffer)
+        internal static int DecodePackedCounter(Stream buffer, bool disableVlq, out uint value)
         {
-            if (!buffer.CanSeek || buffer.Length - buffer.Position < 4)
-            {
-                return false;
-            }
-            long position = buffer.Position;
-            S7p.DecodeUInt32(buffer, out var id);
-            buffer.Position = position;
-            return IsPackedStructId(id);
-        }
-
-        /// <summary>
-        /// Splits a packed struct that carries the payload of a complete array (Count2Present: 1st counter = element size,
-        /// 2nd counter = total size) into one packed struct per element.
-        /// </summary>
-        /// <param name="elements">The per-element packed structs.</param>
-        /// <returns>True if this struct contained an array payload that was split.</returns>
-        internal bool TrySplitPackedArray(out ValueStruct[] elements)
-        {
-            elements = null;
-            if (!IsPackedStructId(Value)
-                || (PackedStructTransportFlags & (uint)PackedStructTransportFlagBits.Count2Present) == 0
-                || PackedStructFirstCount == 0)
-            {
-                return false;
-            }
-            if (!Elements.TryGetValue(Value, out var elem) || !(elem is ValueByteArray byteArray))
-            {
-                return false;
-            }
-
-            var bytes = byteArray.GetValue();
-            int size = (int)PackedStructFirstCount;
-            if (bytes.Length == 0 || bytes.Length % size != 0)
-            {
-                return false;
-            }
-
-            int count = bytes.Length / size;
-            elements = new ValueStruct[count];
-            for (int i = 0; i < count; i++)
-            {
-                var part = new byte[size];
-                Array.Copy(bytes, i * size, part, 0, size);
-                var element = new ValueStruct(Value, DatatypeFlags)
-                {
-                    PackedStructInterfaceTimestamp = PackedStructInterfaceTimestamp,
-                    PackedStructTransportFlags = PackedStructTransportFlags & ~(uint)PackedStructTransportFlagBits.Count2Present,
-                };
-                element.AddStructElement(Value, new ValueByteArray(part));
-                elements[i] = element;
-            }
-            return true;
+            return disableVlq ? S7p.DecodeUInt32(buffer, out value) : S7p.DecodeUInt32Vlq(buffer, out value);
         }
 
         [Flags]
@@ -3719,7 +3753,7 @@ namespace S7CommPlusDriver
             int ret = 0;
             ret += S7p.EncodeUInt32(buffer, Value);
             // Packed Struct, see comment in Deserialize
-            if ((Value > 0x90000000 && Value < 0x9fffffff) || (Value > 0x02000000 && Value < 0x02ffffff))
+            if (IsPackedStructId(Value))
             {
                 // There should be only one Element? The key from the dictionary element is not used.
                 // It's somewhat all hacked into the Struct variant...
@@ -3736,21 +3770,19 @@ namespace S7CommPlusDriver
                     if (elem.Value.GetType() == typeof(ValueByteArray))
                     {
                         var barr = ((ValueByteArray)elem.Value).GetValue();
-                        UInt32 elementcount = (UInt32)barr.Length;
+                        uint payloadLength = (uint)barr.Length;
+                        bool hasTotalLength = (PackedStructTransportFlags & (uint)PackedStructTransportFlagBits.Count2Present) != 0;
+                        uint elementSize = hasTotalLength && PackedStructFirstCount != 0 ? PackedStructFirstCount : payloadLength;
                         ret += disableVlq
-                            ? S7p.EncodeUInt32(buffer, elementcount)
-                            : S7p.EncodeUInt32Vlq(buffer, elementcount);
-                        if ((PackedStructTransportFlags & (uint)PackedStructTransportFlagBits.Count2Present) != 0)
+                            ? S7p.EncodeUInt32(buffer, elementSize)
+                            : S7p.EncodeUInt32Vlq(buffer, elementSize);
+                        if (hasTotalLength)
                         {
                             ret += disableVlq
-                                ? S7p.EncodeUInt32(buffer, elementcount)
-                                : S7p.EncodeUInt32Vlq(buffer, elementcount);
+                                ? S7p.EncodeUInt32(buffer, payloadLength)
+                                : S7p.EncodeUInt32Vlq(buffer, payloadLength);
                         }
-                        // Don't use the Serialize method of ValueByteArray, because there is an additional header we don't want here.
-                        for (int i = 0; i < barr.Length; i++)
-                        {
-                            ret += S7p.EncodeByte(buffer, barr[i]);
-                        }
+                        ret += S7p.EncodeOctets(buffer, barr);
                     }
                     else
                     {
@@ -3779,7 +3811,7 @@ namespace S7CommPlusDriver
             string s = "";
             s += "<Value type =\"Struct\">" + Environment.NewLine;
             s += "<ID>" + Value.ToString() + "</ID>" + Environment.NewLine;
-            if ((Value > 0x90000000 && Value < 0x9fffffff) || (Value > 0x02000000 && Value < 0x02ffffff))
+            if (IsPackedStructId(Value))
             {
                 s += "<PackedStructInterfaceTimestamp>" + PackedStructInterfaceTimestamp.ToString() + "</PackedStructInterfaceTimestamp>" + Environment.NewLine;
                 s += "<PackedStructTransportFlags>" + PackedStructTransportFlags.ToString() + "</PackedStructTransportFlags>" + Environment.NewLine;
@@ -3804,43 +3836,42 @@ namespace S7CommPlusDriver
             // Special handling of datatype struct and some specific ID ranges:
             // Some struct elements aren't transmitted as single elements. Instead they are packed (e.g. DTL-Struct).
             // The ID number range where this is used is only guessed (Type Info).
-            if ((value > 0x90000000 && value < 0x9fffffff) || (value > 0x02000000 && value < 0x02ffffff))
+            if (IsPackedStructId(value))
             {
                 // Packed Struct
                 // These are system datatypes. Either the information about them must be read out of the CPU before,
                 // or must be known before. As the data are transmitted as Bytearrays, return them in this type. Interpretation must be done later.
                 stru = new ValueStruct(value, flags);
 
-                S7p.DecodeUInt64(buffer, out stru.PackedStructInterfaceTimestamp);
-                UInt32 transp_flags;
-                UInt32 elementcount;
-                if (!disableVlq)
+                if (S7p.DecodeUInt64(buffer, out stru.PackedStructInterfaceTimestamp) == 0
+                    || DecodePackedCounter(buffer, disableVlq, out stru.PackedStructTransportFlags) == 0
+                    || DecodePackedCounter(buffer, disableVlq, out var payloadLength) == 0)
                 {
-                    S7p.DecodeUInt32Vlq(buffer, out transp_flags);
-                    S7p.DecodeUInt32Vlq(buffer, out elementcount);
-                    if ((transp_flags & (uint)PackedStructTransportFlagBits.Count2Present) != 0)
+                    throw new InvalidDataException("Truncated packed Struct header.");
+                }
+                if ((stru.PackedStructTransportFlags & (uint)PackedStructTransportFlagBits.Count2Present) != 0)
+                {
+                    stru.PackedStructFirstCount = payloadLength;
+                    if (DecodePackedCounter(buffer, disableVlq, out payloadLength) == 0)
                     {
-                        // Additional counter: 1st = one element, 2nd = complete size (array of packed structs).
-                        stru.PackedStructFirstCount = elementcount;
-                        S7p.DecodeUInt32Vlq(buffer, out elementcount);
+                        throw new InvalidDataException("Truncated packed Struct payload length.");
                     }
                 }
-                else
+                if (payloadLength > int.MaxValue || (buffer.CanSeek && payloadLength > buffer.Length - buffer.Position))
                 {
-                    S7p.DecodeUInt32(buffer, out transp_flags);
-                    S7p.DecodeUInt32(buffer, out elementcount);
-                    if ((transp_flags & (uint)PackedStructTransportFlagBits.Count2Present) != 0)
-                    {
-                        // Additional counter: 1st = one element, 2nd = complete size (array of packed structs).
-                        stru.PackedStructFirstCount = elementcount;
-                        S7p.DecodeUInt32(buffer, out elementcount);
-                    }
+                    throw new InvalidDataException("Packed Struct payload exceeds the remaining bytes.");
                 }
-                stru.PackedStructTransportFlags = transp_flags;
-                byte[] barr = new byte[elementcount];
-                for (int i = 0; i < elementcount; i++)
+
+                var barr = new byte[(int)payloadLength];
+                int offset = 0;
+                while (offset < barr.Length)
                 {
-                    S7p.DecodeByte(buffer, out barr[i]);
+                    int read = buffer.Read(barr, offset, barr.Length - offset);
+                    if (read == 0)
+                    {
+                        throw new InvalidDataException("Truncated packed Struct payload.");
+                    }
+                    offset += read;
                 }
                 ValueByteArray elem = new ValueByteArray(barr);
                 stru.AddStructElement(value, elem);
