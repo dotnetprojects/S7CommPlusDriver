@@ -13,6 +13,7 @@ namespace S7CommPlusDriver.Tests
         public int ConnectError { get; set; }
         public int SendError { get; set; }
         public int EmptyReceiveDelayMilliseconds { get; set; }
+        public Action? OnEmptyReceive { get; set; }
         public Exception? ReceiveException { get; set; }
         public Exception? CloseException { get; set; }
         public List<byte[]> Sent { get; } = new List<byte[]>();
@@ -68,6 +69,7 @@ namespace S7CommPlusDriver.Tests
             }
             if (_receiveChunks.Count == 0)
             {
+                OnEmptyReceive?.Invoke();
                 if (EmptyReceiveDelayMilliseconds > 0)
                 {
                     System.Threading.Thread.Sleep(EmptyReceiveDelayMilliseconds);

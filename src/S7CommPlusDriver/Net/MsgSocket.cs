@@ -92,66 +92,56 @@ namespace S7CommPlusDriver
 		public int Receive(byte[] Buffer, int Start, int Size)
 		{
 			int bytesReadTotal = 0;
-			LastError = 0;
 			if (!Connected)
 			{
-				LastError = S7Consts.errTCPNotConnected;
-				return LastError;
+				return LastError = S7Consts.errTCPNotConnected;
 			}
-			while (LastError == 0 && bytesReadTotal < Size)
+			try
 			{
-				try
+				while (bytesReadTotal < Size)
 				{
 					var bytesRead = TCPSocket.Receive(Buffer, Start + bytesReadTotal, Size - bytesReadTotal, SocketFlags.None);
 					if (bytesRead == 0)
 					{
-						LastError = S7Consts.errTCPConnectionReset;
 						Close();
+						return LastError = S7Consts.errTCPConnectionReset;
 					}
-					else
-					{
-						bytesReadTotal += bytesRead;
-					}
-				}
-				catch (SocketException ex) when (ex.SocketErrorCode == SocketError.TimedOut)
-				{
-					LastError = S7Consts.errTCPReceiveTimeout;
-				}
-				catch
-				{
-					LastError = S7Consts.errTCPDataReceive;
-				}
-				if (LastError != 0 && LastError != S7Consts.errTCPReceiveTimeout)
-				{
-					Close();
+					bytesReadTotal += bytesRead;
 				}
 			}
-			return LastError;
+			catch (SocketException ex) when (ex.SocketErrorCode == SocketError.TimedOut)
+			{
+				return LastError = S7Consts.errTCPReceiveTimeout;
+			}
+			catch
+			{
+				Close();
+				return LastError = S7Consts.errTCPDataReceive;
+			}
+			return LastError = 0;
 		}
 
 		public int Send(byte[] Buffer, int Size)
 		{
-			LastError = 0;
 			if (!Connected)
 			{
-				LastError = S7Consts.errTCPNotConnected;
-				return LastError;
+				return LastError = S7Consts.errTCPNotConnected;
 			}
 			try
 			{
-				int BytesSent = TCPSocket.Send(Buffer, Size, SocketFlags.None);
+				TCPSocket.Send(Buffer, Size, SocketFlags.None);
 			}
 			catch (SocketException ex) when (ex.SocketErrorCode == SocketError.TimedOut)
 			{
-				LastError = S7Consts.errTCPSendTimeout;
 				Close();
+				return LastError = S7Consts.errTCPSendTimeout;
 			}
 			catch
 			{
-				LastError = S7Consts.errTCPDataSend;
 				Close();
+				return LastError = S7Consts.errTCPDataSend;
 			}
-			return LastError;
+			return LastError = 0;
 		}
 
 		public bool Connected

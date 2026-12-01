@@ -591,7 +591,7 @@ namespace S7CommPlusDriver.Tests
             {
                 DisconnectHandler = _ =>
                 {
-                    finishDisconnect.Task.GetAwaiter().GetResult();
+                    finishDisconnect.Task.Wait(TimeSpan.FromSeconds(10));
                     return 0;
                 }
             };
@@ -649,7 +649,7 @@ namespace S7CommPlusDriver.Tests
             {
                 BrowseVariablesHandler = () =>
                 {
-                    finishBrowse.Task.GetAwaiter().GetResult();
+                    finishBrowse.Task.Wait(TimeSpan.FromSeconds(10));
                     return (0, new List<VarInfo>());
                 }
             };

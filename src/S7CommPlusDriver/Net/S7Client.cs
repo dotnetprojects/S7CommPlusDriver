@@ -299,8 +299,7 @@ namespace S7CommPlusDriver
 				if (!m_runThread_DoStop)
 				{
 					LastErrorDetail = $"Receive failed: {ex.GetType().Name}: {ex.Message}";
-					_LastError = S7Consts.errTCPDataReceive;
-					NotifyReceiveError(_LastError);
+					NotifyReceiveError(S7Consts.errTCPDataReceive);
 				}
 			}
 			finally
@@ -356,8 +355,7 @@ namespace S7CommPlusDriver
 			while (!m_runThread_DoStop)
 			{
 				// Versuchen zu lesen
-				_LastError = 0;
-				Length = RecvIsoPacket();
+				Length = RecvIsoPacket(out var receiveError);
 				if (m_runThread_DoStop)
 					break;
 				if (Length > 0) {
@@ -374,9 +372,9 @@ namespace S7CommPlusDriver
 						OnDataReceived?.Invoke(Buffer, Size);
 					}
 				}
-				else if (_LastError != 0 && _LastError != S7Consts.errTCPReceiveTimeout)
+				else if (receiveError != 0 && receiveError != S7Consts.errTCPReceiveTimeout)
 				{
-					NotifyReceiveError(_LastError);
+					NotifyReceiveError(receiveError);
 					break;
 				}
 			}
@@ -447,13 +445,12 @@ namespace S7CommPlusDriver
 		/// <param name="Buffer">Destination buffer for the received bytes.</param>
 		/// <param name="Start">Zero-based destination offset.</param>
 		/// <param name="Size">Number of bytes expected from the transport.</param>
-		private void RecvPacket(byte[] Buffer, int Start, int Size)
+		private int RecvPacket(byte[] Buffer, int Start, int Size)
 		{
 			var socket = Socket;
-			if (socket != null && socket.Connected)
-				_LastError = socket.Receive(Buffer, Start, Size);
-			else
-				_LastError = S7Consts.errTCPNotConnected;
+			return socket != null && socket.Connected
+				? socket.Receive(Buffer, Start, Size)
+				: S7Consts.errTCPNotConnected;
 		}
 
 		/// <summary>
@@ -554,48 +551,48 @@ namespace S7CommPlusDriver
 			Buffer[Pos + 1] = (byte)(Value & 0x00FF);
 		}
 
-		private int RecvIsoPacket()
+		private int RecvIsoPacket(out int receiveError)
 		{
 			Boolean Done = false;
 			int Size = 0;
 			int emptyDataPacketCount = 0;
-			while ((_LastError == 0) && !Done)
+			receiveError = 0;
+			while (receiveError == 0 && !Done)
 			{
 				// Get TPKT (4 bytes)
-				RecvPacket(PDU, 0, 4);
-				if (_LastError == 0)
+				receiveError = RecvPacket(PDU, 0, 4);
+				if (receiveError == 0)
 				{
 					Size = GetWordAt(PDU, 2);
 					if (Size < IsoHSize || Size > PDU.Length)
 					{
-						_LastError = S7Consts.errIsoInvalidPDU;
+						receiveError = S7Consts.errIsoInvalidPDU;
 						break;
 					}
 					// Check 0 bytes Data Packet (only TPKT+COTP = 7 bytes)
 					if (Size == IsoHSize)
 					{
-						RecvPacket(PDU, 4, 3); // Skip remaining 3 bytes and Done is still false
+						receiveError = RecvPacket(PDU, 4, 3); // Skip remaining 3 bytes and Done is still false
 						emptyDataPacketCount++;
 						if (emptyDataPacketCount > 16)
 						{
-							_LastError = S7Consts.errIsoInvalidPDU;
+							receiveError = S7Consts.errIsoInvalidPDU;
 						}
 					}
 					else
 						Done = true;
 				}
 			}
-			if (_LastError == 0)
+			if (receiveError == 0)
 			{
-				RecvPacket(PDU, 4, 3); // Skip remaining 3 COTP bytes
-				LastPDUType = PDU[5];   // Stores PDU Type, we need it
-										// Receives the S7 Payload
-				RecvPacket(PDU, 7, Size - IsoHSize);
+				receiveError = RecvPacket(PDU, 4, 3);
+				if (receiveError == 0)
+				{
+					LastPDUType = PDU[5];
+					receiveError = RecvPacket(PDU, 7, Size - IsoHSize);
+				}
 			}
-			if (_LastError == 0)
-				return Size;
-			else
-				return 0;
+			return receiveError == 0 ? Size : 0;
 		}
 
 		private int ISOConnect()
@@ -617,8 +614,9 @@ namespace S7CommPlusDriver
 			if (_LastError == 0)
 			{
 				// Gets the reply (if any)
-				Size = RecvIsoPacket();
-				if (_LastError == 0)
+				Size = RecvIsoPacket(out var receiveError);
+				_LastError = receiveError;
+				if (receiveError == 0)
 				{
 					if (Size < IsoHSize || LastPDUType != (byte)0xD0) // 0xD0 = CC Connection confirm
 						_LastError = S7Consts.errIsoConnect;

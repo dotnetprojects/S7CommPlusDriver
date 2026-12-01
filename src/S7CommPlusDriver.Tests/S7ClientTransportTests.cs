@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading;
 using S7CommPlusDriver.Internal;
 using Xunit;
 
@@ -102,6 +103,47 @@ namespace S7CommPlusDriver.Tests
             Assert.Equal(0, repeatedError);
             Assert.Equal(1, transport.CloseCount);
             Assert.False(transport.Connected);
+        }
+
+        [Fact]
+        public void StartingTheNextReceiveDoesNotClearTheSendError()
+        {
+            using var received = new ManualResetEventSlim();
+            using var resumeReceiver = new ManualResetEventSlim();
+            using var nextReadStarted = new ManualResetEventSlim();
+            var timeout = TimeSpan.FromSeconds(5);
+            var transport = new FakeS7Transport
+            {
+                OnEmptyReceive = () => nextReadStarted.Set()
+            };
+            transport.EnqueueReceive(new byte[] { 0x03, 0x00, 0x00, 0x0B });
+            transport.EnqueueReceive(new byte[] { 0x06, 0xD0, 0x00 });
+            transport.EnqueueReceive(new byte[4]);
+            transport.EnqueueReceive(new byte[] { 0x03, 0x00, 0x00, 0x08 });
+            transport.EnqueueReceive(new byte[] { 0x02, 0xF0, 0x80 });
+            transport.EnqueueReceive(new byte[] { 0x72 });
+
+            using var client = new S7Client(() => transport);
+            client.SetConnectionParams("127.0.0.1", 0x0600, new byte[] { 1, 2, 3 });
+            client.OnBorrowedDataReceived = (_, _) =>
+            {
+                received.Set();
+                resumeReceiver.Wait(timeout);
+            };
+            try
+            {
+                Assert.Equal(0, client.Connect());
+                Assert.True(received.Wait(timeout));
+                transport.SendError = S7Consts.errTCPDataSend;
+                Assert.Equal(S7Consts.errTCPDataSend, client.SendEmptyDtData());
+                resumeReceiver.Set();
+                Assert.True(nextReadStarted.Wait(timeout));
+                Assert.Equal(S7Consts.errTCPDataSend, client.LastError());
+            }
+            finally
+            {
+                resumeReceiver.Set();
+            }
         }
 
         [Theory]
