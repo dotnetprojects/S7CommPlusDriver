@@ -3545,6 +3545,19 @@ namespace S7CommPlusDriver
         /// <returns>The decoded Struct array.</returns>
         internal static ValueStructArray Deserialize(Stream buffer, byte flags, bool disableVlq)
         {
+            // Arrays of packed system types (e.g. Array of DTL) carry NO element count. Instead a single packed struct
+            // follows directly (ID, interface timestamp, transport flags with Count2Present, element size, total size,
+            // payload), e.g. "10 17 | 02 00 00 43 | <ts 8> | 88 02 | 0C | 0C | <12 bytes>".
+            if (ValueStruct.PeekPackedStructId(buffer))
+            {
+                var packed = ValueStruct.Deserialize(buffer, flags, disableVlq);
+                if (!packed.TrySplitPackedArray(out var elements))
+                {
+                    elements = new[] { packed };
+                }
+                return new ValueStructArray(elements, flags);
+            }
+
             uint count;
             if (disableVlq)
             {
@@ -3574,6 +3587,76 @@ namespace S7CommPlusDriver
         /// </summary>
         public UInt64 PackedStructInterfaceTimestamp;
         public UInt32 PackedStructTransportFlags = (uint)PackedStructTransportFlagBits.AlwaysSet; // Use 2 as standard value (probably a bitfield)
+        /// <summary>
+        /// First element counter of a packed struct when <see cref="PackedStructTransportFlagBits.Count2Present"/> is set
+        /// (size of one element; the second counter holds the complete byte count).
+        /// </summary>
+        internal UInt32 PackedStructFirstCount;
+
+        private static bool IsPackedStructId(UInt32 id)
+        {
+            return (id > 0x90000000 && id < 0x9fffffff) || (id > 0x02000000 && id < 0x02ffffff);
+        }
+
+        /// <summary>
+        /// Checks without consuming whether the next 4 bytes form a packed struct type ID (e.g. 0x02000043 for DTL).
+        /// </summary>
+        /// <param name="buffer">Source protocol stream; must be seekable, otherwise false is returned.</param>
+        internal static bool PeekPackedStructId(Stream buffer)
+        {
+            if (!buffer.CanSeek || buffer.Length - buffer.Position < 4)
+            {
+                return false;
+            }
+            long position = buffer.Position;
+            S7p.DecodeUInt32(buffer, out var id);
+            buffer.Position = position;
+            return IsPackedStructId(id);
+        }
+
+        /// <summary>
+        /// Splits a packed struct that carries the payload of a complete array (Count2Present: 1st counter = element size,
+        /// 2nd counter = total size) into one packed struct per element.
+        /// </summary>
+        /// <param name="elements">The per-element packed structs.</param>
+        /// <returns>True if this struct contained an array payload that was split.</returns>
+        internal bool TrySplitPackedArray(out ValueStruct[] elements)
+        {
+            elements = null;
+            if (!IsPackedStructId(Value)
+                || (PackedStructTransportFlags & (uint)PackedStructTransportFlagBits.Count2Present) == 0
+                || PackedStructFirstCount == 0)
+            {
+                return false;
+            }
+            if (!Elements.TryGetValue(Value, out var elem) || !(elem is ValueByteArray byteArray))
+            {
+                return false;
+            }
+
+            var bytes = byteArray.GetValue();
+            int size = (int)PackedStructFirstCount;
+            if (bytes.Length == 0 || bytes.Length % size != 0)
+            {
+                return false;
+            }
+
+            int count = bytes.Length / size;
+            elements = new ValueStruct[count];
+            for (int i = 0; i < count; i++)
+            {
+                var part = new byte[size];
+                Array.Copy(bytes, i * size, part, 0, size);
+                var element = new ValueStruct(Value, DatatypeFlags)
+                {
+                    PackedStructInterfaceTimestamp = PackedStructInterfaceTimestamp,
+                    PackedStructTransportFlags = PackedStructTransportFlags & ~(uint)PackedStructTransportFlagBits.Count2Present,
+                };
+                element.AddStructElement(Value, new ValueByteArray(part));
+                elements[i] = element;
+            }
+            return true;
+        }
 
         [Flags]
         public enum PackedStructTransportFlagBits
@@ -3737,7 +3820,8 @@ namespace S7CommPlusDriver
                     S7p.DecodeUInt32Vlq(buffer, out elementcount);
                     if ((transp_flags & (uint)PackedStructTransportFlagBits.Count2Present) != 0)
                     {
-                        // Here's an additional counter value, for whatever reason...
+                        // Additional counter: 1st = one element, 2nd = complete size (array of packed structs).
+                        stru.PackedStructFirstCount = elementcount;
                         S7p.DecodeUInt32Vlq(buffer, out elementcount);
                     }
                 }
@@ -3747,7 +3831,8 @@ namespace S7CommPlusDriver
                     S7p.DecodeUInt32(buffer, out elementcount);
                     if ((transp_flags & (uint)PackedStructTransportFlagBits.Count2Present) != 0)
                     {
-                        // Here's an additional counter value, for whatever reason...
+                        // Additional counter: 1st = one element, 2nd = complete size (array of packed structs).
+                        stru.PackedStructFirstCount = elementcount;
                         S7p.DecodeUInt32(buffer, out elementcount);
                     }
                 }
