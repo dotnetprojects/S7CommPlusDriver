@@ -77,6 +77,7 @@ namespace S7CommPlusDriver
                 switch (ob.ClassId)
                 {
                     case Ids.DB_Class_Rid:
+                    case Ids.TechnologyObjectDB_Class_Rid:
                     case Ids.FB_Class_Rid:
                     case Ids.FC_Class_Rid:
                     case Ids.OB_Class_Rid:
@@ -527,11 +528,12 @@ namespace S7CommPlusDriver
                 : new BlobDecompressor().decompress(blob, 4);
         }
 
-        private static S7CommPlusBlockType GetBlockTypeFromClassId(uint classId)
+        internal static S7CommPlusBlockType GetBlockTypeFromClassId(uint classId)
         {
             return classId switch
             {
                 Ids.DB_Class_Rid => S7CommPlusBlockType.DB,
+                Ids.TechnologyObjectDB_Class_Rid => S7CommPlusBlockType.DB,
                 Ids.FB_Class_Rid => S7CommPlusBlockType.FB,
                 Ids.FC_Class_Rid => S7CommPlusBlockType.FC,
                 Ids.UDT_Class_Rid => S7CommPlusBlockType.UDT,
