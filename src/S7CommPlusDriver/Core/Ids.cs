@@ -183,6 +183,11 @@ namespace S7CommPlusDriver
         public const int DB_ValueActual = 2550;
         public const int DB_InitialChanged = 2551;
         public const int DB_Class_Rid = 2574;
+        /// <summary>
+        /// Class of technology object data blocks (e.g. TO_PositioningAxis, language Motion_DB). Their RelationId
+        /// lies in the regular DB area 0x8a0e, LID 1 returns the type-info RID like for other DBs.
+        /// </summary>
+        public const int TechnologyObjectDB_Class_Rid = 4600; // 0x11F8
         public const int FB_Class_Rid = 2578;
         public const int FC_Class_Rid = 2579;
         public const int FunctionalObject_Code = 2580;

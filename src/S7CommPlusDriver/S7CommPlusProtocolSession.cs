@@ -1956,6 +1956,7 @@ namespace S7CommPlusDriver
                 switch (ob.ClassId)
                 {
                     case Ids.DB_Class_Rid:
+                    case Ids.TechnologyObjectDB_Class_Rid:
                         UInt32 relid = ob.RelationId;
                         UInt32 area = (relid >> 16);
                         UInt32 num = relid & 0xffff;
@@ -2974,6 +2975,12 @@ namespace S7CommPlusDriver
                 }
                 CollectDatablockInfos(exploreRes.Objects, dbInfoList);
             }
+            else
+            {
+                // The InstanceOf filter on DB_Class_Rid does not match technology object DBs (own class), so they
+                // are requested separately. The unfiltered fallback above already contains them.
+                CollectTechnologyObjectDatablocks(dbInfoList);
+            }
             Trace.WriteLine(String.Format(
                 "S7CommPlusProtocolSession - GetListOfDatablocks: found {0} DB candidates.",
                 dbInfoList.Count));
@@ -3068,10 +3075,55 @@ namespace S7CommPlusDriver
         }
 
         /// <summary>
+        /// Adds technology object DBs (TechnologyObjectDB_Class_Rid) to the list, using an InstanceOf filter on their
+        /// class. Errors are ignored: a CPU without technology objects or without this class simply adds none.
+        /// </summary>
+        private void CollectTechnologyObjectDatablocks(List<DatablockInfo> dbInfoList)
+        {
+            var exploreReq = new ExploreRequest(ProtocolVersion.V2)
+            {
+                ExploreId = Ids.NativeObjects_thePLCProgram_Rid,
+                ExploreRequestId = Ids.None,
+                ExploreChildsRecursive = 1,
+                ExploreParents = 0
+            };
+            exploreReq.AddressList.Add(Ids.ObjectVariableTypeName);
+            var filter = new ValueStruct(Ids.Filter);
+            filter.AddStructElement(Ids.FilterOperation, new ValueDInt(8)); // 8 = InstanceIOf
+            filter.AddStructElement(Ids.AddressCount, new ValueUDInt(0));
+            filter.AddStructElement(Ids.Address, new ValueUDIntArray(new uint[32]));
+            filter.AddStructElement(Ids.FilterValue, new ValueRID(Ids.TechnologyObjectDB_Class_Rid));
+            exploreReq.FilterData = filter;
+
+            if (SendS7plusFunctionObjectAndWait(exploreReq, m_ReadTimeout) != 0)
+            {
+                Trace.WriteLine("S7CommPlusProtocolSession - GetListOfDatablocks: technology object explore failed.");
+                return;
+            }
+            var exploreRes = ExploreResponse.DeserializeFromPdu(m_ReceivedPDU, exploreReq.WithIntegrityId);
+            if (checkResponseWithIntegrity(exploreReq, exploreRes) != 0 || exploreRes.ReturnValue != 0)
+            {
+                Trace.WriteLine("S7CommPlusProtocolSession - GetListOfDatablocks: technology object explore refused.");
+                return;
+            }
+            var found = new List<DatablockInfo>();
+            CollectDatablockInfos(exploreRes.Objects, found);
+            foreach (var data in found)
+            {
+                if (!dbInfoList.Exists(d => d.db_block_relid == data.db_block_relid))
+                {
+                    dbInfoList.Add(data);
+                }
+            }
+            Trace.WriteLine(String.Format(
+                "S7CommPlusProtocolSession - GetListOfDatablocks: found {0} technology object DBs.", found.Count));
+        }
+
+        /// <summary>
         /// Collects DB_Class_Rid entries from a possibly nested Explore response.
         /// Classic instance DBs use area 0x8a0e; older S7-1200 FW2.x also reports 0x8a11.
         /// </summary>
-        private static void CollectDatablockInfos(IEnumerable<PObject> objects, List<DatablockInfo> target)
+        internal static void CollectDatablockInfos(IEnumerable<PObject> objects, List<DatablockInfo> target)
         {
             if (objects == null)
             {
@@ -3085,7 +3137,7 @@ namespace S7CommPlusDriver
                     continue;
                 }
 
-                if (ob.ClassId == Ids.DB_Class_Rid)
+                if (ob.ClassId == Ids.DB_Class_Rid || ob.ClassId == Ids.TechnologyObjectDB_Class_Rid)
                 {
                     UInt32 relid = ob.RelationId;
                     UInt32 area = (relid >> 16);

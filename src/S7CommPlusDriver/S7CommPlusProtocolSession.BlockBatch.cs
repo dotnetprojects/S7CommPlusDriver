@@ -21,7 +21,7 @@ namespace S7CommPlusDriver
             {
                 if (!sourceOnly || Metadata.GetBlockHeader(id) == null) return S7CommPlusMetadataService.BlockContentAttributes;
                 Metadata.TryGetBlockClass(id, out var classId);
-                if (classId == Ids.DB_Class_Rid || classId == Ids.UDT_Class_Rid)
+                if (classId == Ids.DB_Class_Rid || classId == Ids.TechnologyObjectDB_Class_Rid || classId == Ids.UDT_Class_Rid)
                     return new uint[] { Ids.DataInterface_LineComments, Ids.DataInterface_InterfaceDescription };
                 return new uint[] { Ids.DataInterface_LineComments, Ids.DataInterface_InterfaceDescription, Ids.Block_BodyDescription,
                     Ids.FunctionalObject_intRefData, Ids.FunctionalObject_extRefData, Ids.FunctionalObject_NetworkComments,
