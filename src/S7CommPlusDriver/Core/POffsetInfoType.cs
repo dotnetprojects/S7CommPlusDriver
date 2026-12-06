@@ -75,6 +75,13 @@ namespace S7CommPlusDriver
         /// <returns>The maximum length in characters, or 0 for non-string offset info types.</returns>
         public virtual int MaxStringLength() { return 0; }
 
+        protected static int GetArrayStringCapacity(ushort first, ushort second)
+        {
+            // Nested STRING arrays can place the capacity after the size including the two header bytes.
+            // Keep the first field for other layouts, including those with no second value.
+            return second > 0 && first == second + 2 ? second : first;
+        }
+
         public static POffsetInfoType Deserialize(Stream buffer, int offsetinfotype, out int length)
         {
             switch ((OffsetInfoType)offsetinfotype)
@@ -461,8 +468,10 @@ namespace S7CommPlusDriver
         public override bool HasRelation() { return false; }
         public override bool Is1Dim() { return false; }
         public override bool IsMDim() { return true; }
-        // For a string array, UnspecifiedOffsetinfo1 carries the maximum string length of the array elements.
-        public override int MaxStringLength() { return UnspecifiedOffsetinfo1; }
+        public override int MaxStringLength()
+        {
+            return GetArrayStringCapacity(UnspecifiedOffsetinfo1, UnspecifiedOffsetinfo2);
+        }
 
         public static POffsetInfoType_ArrayMDim Deserialize(Stream buffer, out int length)
         {
@@ -550,8 +559,10 @@ namespace S7CommPlusDriver
         public override bool HasRelation() { return false; }
         public override bool Is1Dim() { return true; }
         public override bool IsMDim() { return false; }
-        // For a string array, UnspecifiedOffsetinfo1 carries the maximum string length of the array elements.
-        public override int MaxStringLength() { return UnspecifiedOffsetinfo1; }
+        public override int MaxStringLength()
+        {
+            return GetArrayStringCapacity(UnspecifiedOffsetinfo1, UnspecifiedOffsetinfo2);
+        }
 
         public static POffsetInfoType_Array1Dim Deserialize(Stream buffer, out int length)
         {

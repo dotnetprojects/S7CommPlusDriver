@@ -9,23 +9,35 @@ namespace S7CommPlusDriver.Tests
 {
     public sealed class BrowserArrayTests
     {
-        [Fact]
-        public void MultidimensionalStringMetadataProducesCorrectlySizedElementWrites()
+        [Theory]
+        [InlineData(50, 52)]
+        [InlineData(52, 50)]
+        public void MultidimensionalStringMetadataProducesCorrectlySizedElementWrites(ushort first, ushort second)
         {
-            var browser = CreateBrowser(false, "Texts", Softdatatype.S7COMMP_SOFTDATATYPE_STRING,
-                new POffsetInfoType_ArrayMDim
-                {
-                    UnspecifiedOffsetinfo1 = 5, ArrayElementCount = 6,
-                    MdimArrayElementCount = new uint[] { 3, 2, 0, 0, 0, 0 },
-                    MdimArrayLowerBounds = new[] { 1, 1, 0, 0, 0, 0 },
-                });
+            var offsetInfo = new POffsetInfoType_ArrayMDim
+            {
+                UnspecifiedOffsetinfo1 = first,
+                UnspecifiedOffsetinfo2 = second,
+                ArrayElementCount = 6,
+                MdimArrayElementCount = new uint[] { 3, 2, 0, 0, 0, 0 },
+                MdimArrayLowerBounds = new[] { 1, 1, 0, 0, 0, 0 },
+            };
+            const uint stringType = Softdatatype.S7COMMP_SOFTDATATYPE_STRING;
+            var browser = CreateBrowser(false, "Texts", stringType, offsetInfo);
             var variable = Assert.Single(browser.GetVarInfoList());
-            Assert.Equal(5, variable.MaxStringLength);
+            Assert.Equal(50, variable.MaxStringLength);
             var tag = S7CommPlusProtocolSession.CreateResolvedPlcTag(variable);
             tag.SetValue(new[,] { { "a", "b", "c" }, { "d", "e", "f" } });
             tag.PrepareAggregateWrite();
             Assert.All(tag.AggregateElements, element =>
-                Assert.Equal(7, Assert.IsType<ValueUSIntArray>(element.GetWriteValue()).GetValue().Length));
+            {
+                var bytes = Assert.IsType<ValueUSIntArray>(element.GetWriteValue()).GetValue();
+                Assert.Equal(52, bytes.Length);
+                Assert.Equal(50, bytes[0]);
+            });
+
+            var expanded = CreateBrowser(true, "Texts", stringType, offsetInfo).GetVarInfoList();
+            Assert.Equal(new uint[] { 0, 52, 104, 156, 208, 260 }, expanded.Select(element => element.OptAddress));
         }
 
         [Fact]
