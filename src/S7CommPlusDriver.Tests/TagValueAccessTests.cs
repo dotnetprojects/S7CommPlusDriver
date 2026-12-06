@@ -56,21 +56,15 @@ namespace S7CommPlusDriver.Tests
             Assert.Equal(12, offset.MaxStringLength());
         }
 
-        [Theory]
-        [InlineData(50, 52, 50)]
-        [InlineData(52, 50, 50)]
-        [InlineData(256, 254, 254)]
-        [InlineData(5, 8, 5)]
-        [InlineData(42, 0, 42)]
-        [InlineData(42, 16, 42)]
-        public void BothArrayShapesExposeTheirStringElementCapacity(ushort first, ushort second, int expected)
+        [Fact]
+        public void BothArrayShapesExposeTheirStringElementCapacity()
         {
             POffsetInfoType[] offsets =
             {
-                new POffsetInfoType_Array1Dim { UnspecifiedOffsetinfo1 = first, UnspecifiedOffsetinfo2 = second },
-                new POffsetInfoType_ArrayMDim { UnspecifiedOffsetinfo1 = first, UnspecifiedOffsetinfo2 = second },
+                new POffsetInfoType_Array1Dim { UnspecifiedOffsetinfo1 = 42 },
+                new POffsetInfoType_ArrayMDim { UnspecifiedOffsetinfo1 = 42 },
             };
-            Assert.All(offsets, offset => Assert.Equal(expected, offset.MaxStringLength()));
+            Assert.All(offsets, offset => Assert.Equal(42, offset.MaxStringLength()));
             Assert.Equal(0, new POffsetInfoType_Std().MaxStringLength());
         }
     }

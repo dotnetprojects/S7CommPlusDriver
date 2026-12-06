@@ -75,16 +75,14 @@ namespace S7CommPlusDriver
         /// <returns>The maximum length in characters, or 0 for non-string offset info types.</returns>
         public virtual int MaxStringLength() { return 0; }
 
-        protected static int GetArrayStringCapacity(ushort first, ushort second)
-        {
-            // Nested STRING arrays can place the capacity after the size including the two header bytes.
-            // Keep the first field for other layouts, including those with no second value.
-            return second > 0 && first == second + 2 ? second : first;
-        }
+        // Structure-member array records store the declared string capacity in the second word.
+        // Plain array records store it in the first word.
+        protected bool IsStructMemberArray { get; private set; }
 
         public static POffsetInfoType Deserialize(Stream buffer, int offsetinfotype, out int length)
         {
-            switch ((OffsetInfoType)offsetinfotype)
+            var recordType = (OffsetInfoType)offsetinfotype;
+            switch (recordType)
             {
                 case OffsetInfoType.FbArray:
                     return POffsetInfoType_FbArray.Deserialize(buffer, out length);
@@ -96,10 +94,14 @@ namespace S7CommPlusDriver
                     return POffsetInfoType_String.Deserialize(buffer, out length);
                 case OffsetInfoType.StructElemArray1Dim:
                 case OffsetInfoType.Array1Dim:
-                    return POffsetInfoType_Array1Dim.Deserialize(buffer, out length);
+                    var array1Dim = POffsetInfoType_Array1Dim.Deserialize(buffer, out length);
+                    array1Dim.IsStructMemberArray = recordType == OffsetInfoType.StructElemArray1Dim;
+                    return array1Dim;
                 case OffsetInfoType.StructElemArrayMDim:
                 case OffsetInfoType.ArrayMDim:
-                    return POffsetInfoType_ArrayMDim.Deserialize(buffer, out length);
+                    var arrayMDim = POffsetInfoType_ArrayMDim.Deserialize(buffer, out length);
+                    arrayMDim.IsStructMemberArray = recordType == OffsetInfoType.StructElemArrayMDim;
+                    return arrayMDim;
                 case OffsetInfoType.StructElemStruct:
                 case OffsetInfoType.Struct:
                     return POffsetInfoType_Struct.Deserialize(buffer, out length);
@@ -470,7 +472,7 @@ namespace S7CommPlusDriver
         public override bool IsMDim() { return true; }
         public override int MaxStringLength()
         {
-            return GetArrayStringCapacity(UnspecifiedOffsetinfo1, UnspecifiedOffsetinfo2);
+            return IsStructMemberArray ? UnspecifiedOffsetinfo2 : UnspecifiedOffsetinfo1;
         }
 
         public static POffsetInfoType_ArrayMDim Deserialize(Stream buffer, out int length)
@@ -561,7 +563,7 @@ namespace S7CommPlusDriver
         public override bool IsMDim() { return false; }
         public override int MaxStringLength()
         {
-            return GetArrayStringCapacity(UnspecifiedOffsetinfo1, UnspecifiedOffsetinfo2);
+            return IsStructMemberArray ? UnspecifiedOffsetinfo2 : UnspecifiedOffsetinfo1;
         }
 
         public static POffsetInfoType_Array1Dim Deserialize(Stream buffer, out int length)
