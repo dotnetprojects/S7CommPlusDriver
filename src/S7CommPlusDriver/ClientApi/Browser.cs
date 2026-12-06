@@ -670,19 +670,7 @@ namespace S7CommPlusDriver
                     return 8;
                 case Softdatatype.S7COMMP_SOFTDATATYPE_STRING:
                 case Softdatatype.S7COMMP_SOFTDATATYPE_WSTRING:
-                    // If an array of String or WString, offsetinfo1 is the string length.
-                    // First though was, that offsetinfo2 is length including header of 2 bytes.
-                    // but with an Multidim Array [0..2, 0..1] of String[5] offsetinfo is 8, which is not
-                    // correct when you look at the data.
-                    // Tested only with Plcsim, which may be a bug in Plcsim?
-                    if (vte.OffsetInfoType.Is1Dim())
-                    {
-                        return ((POffsetInfoType_Array1Dim)(vte.OffsetInfoType)).UnspecifiedOffsetinfo1 + (uint)2;
-                    }
-                    else
-                    {
-                        return ((POffsetInfoType_ArrayMDim)(vte.OffsetInfoType)).UnspecifiedOffsetinfo1 + (uint)2;
-                    }
+                    return (uint)vte.OffsetInfoType.MaxStringLength() + 2;
                 case Softdatatype.S7COMMP_SOFTDATATYPE_POINTER:
                     return 6;
                 case Softdatatype.S7COMMP_SOFTDATATYPE_ANY:

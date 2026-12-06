@@ -2,30 +2,51 @@ using S7CommPlusDriver.Internal;
 using S7CommPlusDriver.ClientApi;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Xunit;
+using OffsetInfoType = S7CommPlusDriver.POffsetInfoType.OffsetInfoType;
 
 namespace S7CommPlusDriver.Tests
 {
     public sealed class BrowserArrayTests
     {
-        [Fact]
-        public void MultidimensionalStringMetadataProducesCorrectlySizedElementWrites()
+        [Theory]
+        [InlineData(OffsetInfoType.Array1Dim, 5, 8, 5)]
+        [InlineData(OffsetInfoType.StructElemArray1Dim, 8, 5, 5)]
+        [InlineData(OffsetInfoType.ArrayMDim, 5, 8, 5)]
+        [InlineData(OffsetInfoType.StructElemArrayMDim, 8, 5, 5)]
+        [InlineData(OffsetInfoType.Array1Dim, 42, 0, 42)]
+        [InlineData(OffsetInfoType.StructElemArray1Dim, 42, 0, 0)]
+        public void StringArrayCapacityUsesTheOffsetRecordType(
+            OffsetInfoType type, ushort first, ushort second, int expected)
         {
-            var browser = CreateBrowser(false, "Texts", Softdatatype.S7COMMP_SOFTDATATYPE_STRING,
-                new POffsetInfoType_ArrayMDim
-                {
-                    UnspecifiedOffsetinfo1 = 5, ArrayElementCount = 6,
-                    MdimArrayElementCount = new uint[] { 3, 2, 0, 0, 0, 0 },
-                    MdimArrayLowerBounds = new[] { 1, 1, 0, 0, 0, 0 },
-                });
+            Assert.Equal(expected, DecodeStringArrayOffset(type, first, second).MaxStringLength());
+        }
+
+        [Theory]
+        [InlineData(OffsetInfoType.ArrayMDim, 50, 52)]
+        [InlineData(OffsetInfoType.StructElemArrayMDim, 52, 50)]
+        public void MultidimensionalStringMetadataProducesCorrectlySizedElementWrites(
+            OffsetInfoType type, ushort first, ushort second)
+        {
+            var offsetInfo = DecodeStringArrayOffset(type, first, second);
+            const uint stringType = Softdatatype.S7COMMP_SOFTDATATYPE_STRING;
+            var browser = CreateBrowser(false, "Texts", stringType, offsetInfo);
             var variable = Assert.Single(browser.GetVarInfoList());
-            Assert.Equal(5, variable.MaxStringLength);
+            Assert.Equal(50, variable.MaxStringLength);
             var tag = S7CommPlusProtocolSession.CreateResolvedPlcTag(variable);
             tag.SetValue(new[,] { { "a", "b", "c" }, { "d", "e", "f" } });
             tag.PrepareAggregateWrite();
             Assert.All(tag.AggregateElements, element =>
-                Assert.Equal(7, Assert.IsType<ValueUSIntArray>(element.GetWriteValue()).GetValue().Length));
+            {
+                var bytes = Assert.IsType<ValueUSIntArray>(element.GetWriteValue()).GetValue();
+                Assert.Equal(52, bytes.Length);
+                Assert.Equal(50, bytes[0]);
+            });
+
+            var expanded = CreateBrowser(true, "Texts", stringType, offsetInfo).GetVarInfoList();
+            Assert.Equal(new uint[] { 0, 52, 104, 156, 208, 260 }, expanded.Select(element => element.OptAddress));
         }
 
         [Fact]
@@ -320,6 +341,40 @@ namespace S7CommPlusDriver.Tests
             var variable = Assert.Single(browser.GetVarInfoList());
             Assert.Equal(expected, variable.OptAddress);
             Assert.Equal(25708u, variable.NonOptAddress);
+        }
+
+        private static POffsetInfoType DecodeStringArrayOffset(OffsetInfoType type, ushort first, ushort second)
+        {
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream);
+            writer.Write(0x2Au); // LID
+            writer.Write(0u); // Symbol CRC
+            writer.Write((byte)Softdatatype.S7COMMP_SOFTDATATYPE_STRING);
+            writer.Write((byte)((int)type << 4)); // High byte of big-endian attribute flags
+            writer.Write((byte)0);
+            writer.Write((byte)0); // Bit offset flags
+            writer.Write(first);
+            writer.Write(second);
+            writer.Write(0u); // Optimized address
+            writer.Write(0u); // Nonoptimized address
+            writer.Write(1); // Lower bound
+            writer.Write(6u); // Total element count
+            if (type == OffsetInfoType.ArrayMDim || type == OffsetInfoType.StructElemArrayMDim)
+            {
+                foreach (var bound in new[] { 1, 1, 0, 0, 0, 0 })
+                {
+                    writer.Write(bound);
+                }
+                foreach (var count in new[] { 3u, 2u, 0u, 0u, 0u, 0u })
+                {
+                    writer.Write(count);
+                }
+            }
+
+            stream.Position = 0;
+            var element = new PVartypeListElement();
+            Assert.Equal(stream.Length, element.Deserialize(stream));
+            return element.OffsetInfoType;
         }
 
         /// <summary>
