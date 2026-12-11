@@ -15,6 +15,7 @@ namespace S7CommPlusDriver
     {
         private const int DefaultTagsPerRequest = 20;
         private const int DefaultAlarmLanguageCount = 3;
+        private const uint ClassicBlobLocalId = 3;
         private const int CpuStopRequest = 1;
         private const int CpuRunRequest = 3;
         private readonly S7CommPlusClientOptions _options;
@@ -1365,6 +1366,110 @@ namespace S7CommPlusDriver
                 }
                 return tag;
             }, cancellationToken);
+        }
+
+        /// <summary>Reads one byte range from a standard-access (non-optimized) data block.</summary>
+        public Task<byte[]> ReadBytesAsync(int dbNumber, int byteOffset, int byteCount, CancellationToken cancellationToken = default)
+        {
+            return ReadBytesAsync(CreateDatablockByteAddress(dbNumber), byteOffset, byteCount, cancellationToken);
+        }
+
+        /// <summary>Reads one byte range from the selected controller memory area.</summary>
+        public Task<byte[]> ReadBytesAsync(S7CommPlusMemoryArea area, int byteOffset, int byteCount, CancellationToken cancellationToken = default)
+        {
+            return ReadBytesAsync(CreateControllerByteAddress(area), byteOffset, byteCount, cancellationToken);
+        }
+
+        /// <summary>Writes one byte range to a standard-access (non-optimized) data block.</summary>
+        /// <remarks>Requires <see cref="S7CommPlusClientOptions.WriteEnabled"/>.</remarks>
+        public Task WriteBytesAsync(int dbNumber, int byteOffset, byte[] data, CancellationToken cancellationToken = default)
+        {
+            return WriteBytesAsync(CreateDatablockByteAddress(dbNumber), byteOffset, data, cancellationToken);
+        }
+
+        /// <summary>Writes one byte range to the selected controller memory area, if the PLC permits it.</summary>
+        /// <remarks>Requires <see cref="S7CommPlusClientOptions.WriteEnabled"/>.</remarks>
+        public Task WriteBytesAsync(S7CommPlusMemoryArea area, int byteOffset, byte[] data, CancellationToken cancellationToken = default)
+        {
+            return WriteBytesAsync(CreateControllerByteAddress(area), byteOffset, data, cancellationToken);
+        }
+
+        private async Task<byte[]> ReadBytesAsync(ItemAddress address, int byteOffset, int byteCount, CancellationToken cancellationToken)
+        {
+            SetByteRange(address, byteOffset, byteCount);
+            var result = await ReadAsync(new[] { address }, cancellationToken).ConfigureAwait(false);
+            var item = result.Items[0];
+            ThrowIfByteRangeError("ReadBytes", address, item.ItemError);
+            var data = item.Value switch
+            {
+                ValueBlob blob => blob.GetValue(),
+                ValueByteArray bytes => bytes.GetValue(),
+                ValueUSIntArray bytes => bytes.GetValue(),
+                ValueByte value => new[] { value.GetValue() },
+                ValueUSInt value => new[] { value.GetValue() },
+                _ => null
+            };
+            if (data?.Length != byteCount)
+            {
+                throw new S7CommPlusException("ReadBytes", Endpoint, S7Consts.errCliInvalidPlcAnswer, false,
+                    $"The PLC did not return the requested {byteCount}-byte range at {address.GetAccessString()}.");
+            }
+            return data;
+        }
+
+        private async Task WriteBytesAsync(ItemAddress address, int byteOffset, byte[] data, CancellationToken cancellationToken)
+        {
+            if (data == null)
+            {
+                throw new ArgumentNullException(nameof(data));
+            }
+            SetByteRange(address, byteOffset, data.Length);
+            var result = await WriteAsync(new[] { address }, new[] { new ValueBlob(0, data) }, cancellationToken).ConfigureAwait(false);
+            ThrowIfByteRangeError("WriteBytes", address, result.Items[0].ItemError);
+        }
+
+        private void ThrowIfByteRangeError(string operation, ItemAddress address, ulong itemError)
+        {
+            if (itemError != 0)
+            {
+                throw new S7CommPlusException(operation, Endpoint, S7Consts.errCliFunctionRefused, false,
+                    $"PLC item error 0x{itemError:X16} for byte range {address.GetAccessString()}.");
+            }
+        }
+
+        private static ItemAddress CreateDatablockByteAddress(int dbNumber)
+        {
+            if (dbNumber < 1 || dbNumber > ushort.MaxValue)
+            {
+                throw new ArgumentOutOfRangeException(nameof(dbNumber));
+            }
+            var address = new ItemAddress();
+            address.SetAccessAreaToDatablock((uint)dbNumber);
+            return address;
+        }
+
+        private static ItemAddress CreateControllerByteAddress(S7CommPlusMemoryArea area)
+        {
+            if (area != S7CommPlusMemoryArea.Inputs && area != S7CommPlusMemoryArea.Outputs && area != S7CommPlusMemoryArea.Markers)
+            {
+                throw new ArgumentOutOfRangeException(nameof(area));
+            }
+            return new ItemAddress((uint)area, Ids.ControllerArea_ValueActual);
+        }
+
+        private static void SetByteRange(ItemAddress address, int byteOffset, int byteCount)
+        {
+            if (byteOffset < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(byteOffset));
+            }
+            if (byteCount <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(byteCount));
+            }
+            address.AddLocalId(ClassicBlobLocalId);
+            address.AddLocalId((uint)byteOffset);
+            address.AddLocalId((uint)byteCount);
         }
 
         public Task<S7CommPlusBatchResult<S7CommPlusReadResult>> ReadAsync(IEnumerable<ItemAddress> addresses, CancellationToken cancellationToken = default)

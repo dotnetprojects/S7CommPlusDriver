@@ -507,12 +507,35 @@ for advanced block-watch scenarios. This API is lower level than tag reads and
 requires a caller-provided `S7CommPlusTisWatchRequest` that matches the block
 watch points and result model.
 
+## Raw byte ranges
+
+`ReadBytesAsync` and `WriteBytesAsync` use byte offsets into standard-access data
+blocks and the controller input, output, and marker areas. Each call transfers
+one range in one request. The controller's protection settings, firmware, and
+request size limits determine which ranges it accepts. Use symbolic access for
+optimized data blocks. Writes require `WriteEnabled = true`.
+
+```csharp
+byte[] data = await client.ReadBytesAsync(dbNumber: 10, byteOffset: 4, byteCount: 8);
+byte[] markers = await client.ReadBytesAsync(S7CommPlusMemoryArea.Markers, byteOffset: 0, byteCount: 4);
+await client.WriteBytesAsync(dbNumber: 10, byteOffset: 12, data: data);
+```
+
 ## Subscriptions
 
 Subscriptions are exposed as long-running, disposable objects. Notification
 frames arrive on the same PLC session as normal request/response traffic, and
 the client serializes foreground requests while routing notifications by PLC
 subscription object ID.
+
+The number of native items a single tag subscription can hold depends on the
+PLC. At a 250 ms cycle, a reported CPU 1511-1 PN test accepted 2,000 items and
+rejected 5,000, while a CPU 1518 accepted 5,000 with the same project and
+client. Size subscriptions for the target PLC. When the PLC rejects creation,
+the exception includes the native item count and the PLC's return value.
+
+See [the capacity report](https://github.com/dotnetprojects/S7CommPlusDriver/issues/31)
+and [the CPU comparison](https://github.com/dotnetprojects/S7CommPlusDriver/issues/32).
 
 ```csharp
 var tag = await client.GetTagBySymbolAsync("MyDb.MyValue");

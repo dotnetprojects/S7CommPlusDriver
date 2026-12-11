@@ -54,6 +54,87 @@ namespace S7CommPlusDriver.Tests
             Assert.True(read.Items[0].IsSuccess);
         }
 
+        [Theory]
+        [InlineData(null, "8A0E000A", 2550u)]
+        [InlineData(S7CommPlusMemoryArea.Inputs, "50", 3736u)]
+        [InlineData(S7CommPlusMemoryArea.Outputs, "51", 3736u)]
+        [InlineData(S7CommPlusMemoryArea.Markers, "52", 3736u)]
+        public async Task ByteRangesUseOneClassicBlobAddress(S7CommPlusMemoryArea? area, string expectedArea, uint expectedSubArea)
+        {
+            var data = new byte[] { 0x00, 0x80, 0xFF };
+            void CheckAddress(List<ItemAddress> addresses)
+            {
+                var address = Assert.Single(addresses);
+                Assert.Equal(expectedArea + ".3.100.3", address.GetAccessString());
+                Assert.Equal(expectedSubArea, address.AccessSubArea);
+                Assert.Equal(0u, address.SymbolCrc);
+            }
+
+            var fake = new FakeS7CommPlusSession
+            {
+                ReadHandler = addresses =>
+                {
+                    CheckAddress(addresses);
+                    return (0, new List<object?> { new ValueBlob(0, data) }, new List<ulong> { 0 });
+                },
+                WriteHandler = (addresses, values) =>
+                {
+                    CheckAddress(addresses);
+                    var blob = Assert.IsType<ValueBlob>(Assert.Single(values));
+                    Assert.Equal(0u, blob.BlobRootId);
+                    Assert.Equal(data, blob.GetValue());
+                    return (0, new List<ulong> { 0 });
+                }
+            };
+            await using var client = CreateClient(fake, writeEnabled: true);
+
+            var actual = area.HasValue
+                ? await client.ReadBytesAsync(area.Value, 256, data.Length)
+                : await client.ReadBytesAsync(10, 256, data.Length);
+            Assert.Equal(data, actual);
+            if (area.HasValue)
+            {
+                await client.WriteBytesAsync(area.Value, 256, data);
+            }
+            else
+            {
+                await client.WriteBytesAsync(10, 256, data);
+            }
+        }
+
+        [Fact]
+        public async Task ByteRangesValidateBeforeSendingAndRespectWriteOption()
+        {
+            var fake = new FakeS7CommPlusSession
+            {
+                WriteHandler = (_, _) => throw new InvalidOperationException("Unexpected write.")
+            };
+            await using var client = CreateClient(fake);
+
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.ReadBytesAsync(65536, 0, 1));
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.ReadBytesAsync(10, -1, 1));
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.ReadBytesAsync(10, 0, 0));
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.ReadBytesAsync((S7CommPlusMemoryArea)0, 0, 1));
+            await Assert.ThrowsAsync<S7CommPlusWriteDisabledException>(() => client.WriteBytesAsync(10, 0, new byte[] { 1 }));
+            Assert.Equal(0, fake.ReadCount);
+        }
+
+        [Fact]
+        public async Task ByteRangesRejectShortReadsAndReportPlcItemErrors()
+        {
+            var fake = new FakeS7CommPlusSession
+            {
+                ReadHandler = _ => (0, new List<object?> { new ValueBlob(0, new byte[] { 1 }) }, new List<ulong> { 0 }),
+                WriteHandler = (_, _) => (0, new List<ulong> { 0x8020AB00199AFFF4UL })
+            };
+            await using var client = CreateClient(fake, writeEnabled: true);
+
+            var read = await Assert.ThrowsAsync<S7CommPlusException>(() => client.ReadBytesAsync(10, 0, 2));
+            Assert.Equal(S7Consts.errCliInvalidPlcAnswer, read.ErrorCode);
+            var write = await Assert.ThrowsAsync<S7CommPlusException>(() => client.WriteBytesAsync(10, 0, new byte[] { 1 }));
+            Assert.Contains("0x8020AB00199AFFF4", write.Message);
+        }
+
         [Fact]
         public async Task AggregateReadUsesElementAddressesAndPublishesOneArrayResult()
         {
