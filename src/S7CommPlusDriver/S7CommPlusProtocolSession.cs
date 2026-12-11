@@ -1741,6 +1741,7 @@ namespace S7CommPlusDriver
 
         public int WriteValues(List<ItemAddress> addresslist, List<PValue> values, out List<UInt64> errors)
         {
+            m_LastErrorDetail = string.Empty;
             int res;
             errors = new List<UInt64>();
             if (addresslist.Count != values.Count)
@@ -1789,6 +1790,11 @@ namespace S7CommPlusDriver
                 if (setMultiVarRes.ReturnValue != 0)
                 {
                     Trace.WriteLine("S7CommPlusProtocolSession - WriteValues: Write with errors. ReturnValue=" + setMultiVarRes.ReturnValue);
+                    if (setMultiVarRes.ErrorValues.Count == 0)
+                    {
+                        m_LastErrorDetail = $"PLC rejected SetMultiVariables with return value 0x{setMultiVarRes.ReturnValue:X16}.";
+                        return S7Consts.errCliFunctionRefused;
+                    }
                 }
 
                 foreach (var ev in setMultiVarRes.ErrorValues)

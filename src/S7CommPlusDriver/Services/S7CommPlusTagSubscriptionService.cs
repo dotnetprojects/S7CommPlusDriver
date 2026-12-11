@@ -49,12 +49,13 @@ namespace S7CommPlusDriver
         /// <returns></returns>
         public int Create(List<PlcTag> plcTags, ushort cycleTime)
         {
-            return Create(plcTags, cycleTime, S7CommPlusProtocolConstants.DefaultSubscriptionCreditLimit, out _);
+            return Create(plcTags, cycleTime, S7CommPlusProtocolConstants.DefaultSubscriptionCreditLimit, out _, out _);
         }
 
-        public int Create(List<PlcTag> plcTags, ushort cycleTime, short initialCreditLimit, out uint subscriptionObjectId)
+        public int Create(List<PlcTag> plcTags, ushort cycleTime, short initialCreditLimit, out uint subscriptionObjectId, out string diagnostic)
         {
             subscriptionObjectId = 0;
+            diagnostic = string.Empty;
             int res;
             var state = new TagSubscriptionState();
             var relationId = m_SubscriptionRelationId++;
@@ -117,9 +118,9 @@ namespace S7CommPlusDriver
             }
             else
             {
-                // If creating a subscription fails, the object is still created and should be deleted.
-                // At least deleting it, gives no error.
-                System.Diagnostics.Trace.WriteLine(String.Format("Subscription - Create: Failed with Returnvalue = 0x{0:X8}", createObjRes.ReturnValue));
+                // A failed response can contain an ID without confirming that a subscription was created.
+                diagnostic = $"PLC rejected a subscription with {plcTags.Count} native items. CreateObject return value 0x{createObjRes.ReturnValue:X16}.";
+                System.Diagnostics.Trace.WriteLine(diagnostic);
                 res = S7Consts.errCliInvalidParams;
             }
             return res;

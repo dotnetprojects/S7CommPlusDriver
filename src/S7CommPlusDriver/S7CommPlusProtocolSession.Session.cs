@@ -215,7 +215,13 @@ namespace S7CommPlusDriver
 
         int IS7CommPlusSession.CreateTagSubscription(List<PlcTag> tags, ushort cycleTimeMilliseconds, short initialCreditLimit, out uint subscriptionObjectId)
         {
-            return TagSubscriptions.Create(tags, cycleTimeMilliseconds, initialCreditLimit, out subscriptionObjectId);
+            m_LastErrorDetail = string.Empty;
+            var result = TagSubscriptions.Create(tags, cycleTimeMilliseconds, initialCreditLimit, out subscriptionObjectId, out var diagnostic);
+            if (diagnostic.Length != 0)
+            {
+                m_LastErrorDetail = diagnostic;
+            }
+            return result;
         }
 
         int IS7CommPlusSession.WaitForTagSubscriptionNotifications(uint subscriptionObjectId, int timeoutMilliseconds, short creditLimitStep, out List<Notification> notifications)
