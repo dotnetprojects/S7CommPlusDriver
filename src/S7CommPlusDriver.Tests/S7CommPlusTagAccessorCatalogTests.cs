@@ -10,6 +10,22 @@ namespace S7CommPlusDriver.Tests
     /// <summary>Verifies compact tag-accessor creation, coverage tracking, and the persistent catalog format.</summary>
     public sealed class S7CommPlusTagAccessorCatalogTests
     {
+        [Fact]
+        public void MaterializingASubsetSkipsMissingAndDuplicateSymbolsWithoutLosingCoverage()
+        {
+            var catalog = S7CommPlusClient.CreateTagAccessorCatalog(
+                new[] { new VarInfo { Name = "DB.Value", AccessSequence = "8A0E0001.F", Softdatatype = Softdatatype.S7COMMP_SOFTDATATYPE_INT } },
+                new[] { "DB.Value", "DB.Missing", "DB.OtherMissing" },
+                "HASH");
+            var tags = catalog.CreateTagDictionary(new[] { "DB.Missing", "DB.Value", "DB.Value", "DB.Missing" });
+
+            Assert.Single(tags);
+            Assert.IsType<PlcTagInt>(tags["DB.Value"]);
+            Assert.Empty(catalog.CreateTagDictionary(new[] { "DB.OtherMissing" }));
+            Assert.Equal(2, catalog.MissingSymbols.Count);
+            Assert.Throws<ArgumentException>(() => catalog.CreateTagDictionary(new[] { "DB.Missing", "DB.Uncovered" }));
+        }
+
         /// <summary>Ensures one browse result creates exact and indexed accessors while retaining known-missing coverage.</summary>
         [Fact]
         public void CreateCatalogResolvesRequestedSymbolsAndTracksMissingSymbols()

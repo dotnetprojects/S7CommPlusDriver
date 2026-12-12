@@ -133,7 +133,9 @@ namespace S7CommPlusDriver
         {
             if (symbols == null) throw new ArgumentNullException(nameof(symbols));
 
-            var capacity = symbols is IReadOnlyCollection<string> collection ? collection.Count : 0;
+            var capacity = symbols is IReadOnlyCollection<string> collection
+                ? Math.Min(collection.Count, ResolvedSymbolCount)
+                : 0;
             var result = new Dictionary<string, PlcTag>(capacity, StringComparer.Ordinal);
             foreach (var symbol in symbols)
             {
@@ -141,19 +143,14 @@ namespace S7CommPlusDriver
                 {
                     throw new ArgumentException("Symbol collection cannot contain null, empty, or whitespace-only entries.", nameof(symbols));
                 }
-                if (result.ContainsKey(symbol))
-                {
-                    continue;
-                }
                 if (!_entries.TryGetValue(symbol, out var descriptor))
                 {
                     throw new ArgumentException($"The accessor catalog does not cover symbol '{symbol}'.", nameof(symbols));
                 }
-                result.Add(symbol, descriptor?.CreateTag(symbol));
-            }
-            foreach (var missingSymbol in _missingSymbols)
-            {
-                result.Remove(missingSymbol);
+                if (descriptor != null && !result.ContainsKey(symbol))
+                {
+                    result.Add(symbol, descriptor.CreateTag(symbol));
+                }
             }
             return result;
         }
