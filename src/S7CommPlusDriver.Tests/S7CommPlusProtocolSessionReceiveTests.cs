@@ -298,6 +298,38 @@ namespace S7CommPlusDriver.Tests
             Assert.Equal(new byte[] { ProtocolVersion.V3, 0x32, 0x10, 0x20, 0x30 }, pdu.ToArray());
         }
 
+#if NET8_0_OR_GREATER
+        [Fact]
+        public void LegacyReassemblyAvoidsCopyingEveryPrefixWhenTracingIsDisabled()
+        {
+            Assert.SkipWhen(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("S7COMMPLUS_LEGACY_DIGEST_TRACE_DIR")),
+                "Diagnostic tracing explicitly requests accumulated payloads.");
+            var connection = new S7CommPlusProtocolSession();
+            var key = new byte[24];
+            connection.DebugResetReceiveDispatcherForTests();
+            connection.DebugEnableLegacyDigestForTests(key);
+
+            const int fragmentCount = 128;
+            var body = new byte[1024];
+            body[0] = 0x31;
+            var fragment = CreateLegacyFragment(body, body, key, hasTrailer: false);
+            var last = CreateLegacyFragment(body, body, key, hasTrailer: true);
+            connection.DebugOnDataReceivedForTests(fragment);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 1; i < fragmentCount - 1; i++)
+            {
+                connection.DebugOnDataReceivedForTests(fragment);
+            }
+            connection.DebugOnDataReceivedForTests(last);
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.Equal(0, connection.DebugReceiveNextS7plusPduForTests(100, out var pdu));
+            Assert.Equal(1 + fragmentCount * body.Length, pdu.Length);
+            // Allow stream growth and dispatch overhead. Copying all prefixes costs over 8 MiB.
+            Assert.True(allocated < 2 * 1024 * 1024, $"Reassembly allocated {allocated} bytes.");
+        }
+#endif
+
         [Fact]
         public void LargeGetMultiVariablesRequestExceedsLegacySingleFrameLimit()
         {
