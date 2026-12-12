@@ -4,6 +4,9 @@ on:
   release:
     types: [published]
 
+permissions:
+  contents: read
+
 jobs:
   net48-tests:
     runs-on: windows-latest
@@ -54,6 +57,32 @@ jobs:
         dotnet build --configuration Release src/S7CommPlusGUIBrowser
     - name: Test .NET 8
       run: dotnet test src/S7CommPlusDriver.Tests/S7CommPlusDriver.Tests.csproj --configuration Release --framework net8.0
+    - uses: actions/upload-artifact@v4
+      with:
+        name: nuget-packages
+        path: src/S7CommPlusDriver/bin/Release/*.nupkg
+        if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: nuget-packages
+        path: packages
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 9.0.x
+    - name: Log in to NuGet with OIDC
+      uses: NuGet/login@v1
+      id: login
+      with:
+        user: jogibear9988
     - name: Publish
-      run: |
-        dotnet nuget push --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json src/S7CommPlusDriver/bin/Release/*.nupkg
+      env:
+        NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+      run: dotnet nuget push packages/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
