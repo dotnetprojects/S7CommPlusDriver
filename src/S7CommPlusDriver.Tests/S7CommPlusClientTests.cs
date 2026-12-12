@@ -880,6 +880,34 @@ namespace S7CommPlusDriver.Tests
             Assert.True(result.Items[0].IsSuccess);
         }
 
+        [Theory]
+        [InlineData(2)]
+        [InlineData(3)]
+        public async Task ShortReadReplyPreservesMissingItemAndFollowingBatchPositions(int count)
+        {
+            var fake = new FakeS7CommPlusSession
+            {
+                CachedCommunicationResources = new S7CommPlusCommunicationResourceSnapshot(2, 2),
+                ReadHandler = _ => (0, new List<object?> { new ValueInt(1) }, new List<ulong> { 0 })
+            };
+            await using var client = CreateClient(fake);
+            var tags = Enumerable.Range(1, count)
+                .Select(i => PlcTags.TagFactory($"DB.Value[{i}]", new ItemAddress($"8A0E0001.{i:X}"),
+                    Softdatatype.S7COMMP_SOFTDATATYPE_INT))
+                .ToList();
+
+            var result = await client.ReadAsync(tags);
+
+            Assert.Equal(count, result.Items.Count);
+            Assert.True(result.Items[0].IsSuccess);
+            Assert.Equal(ulong.MaxValue, result.Items[1].ItemError);
+            if (count == 3)
+            {
+                Assert.True(result.Items[2].IsSuccess);
+                Assert.Same(tags[2], result.Items[2].Tag);
+            }
+        }
+
         [Fact]
         public async Task ReconnectKeepsNegotiatedReadBatchSize()
         {
