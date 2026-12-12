@@ -376,8 +376,10 @@ namespace S7CommPlusDriver.Tests
                 });
         }
 
-        [Fact]
-        public void TextListEntriesReuseStringsReferencedByTheSameLibraryOffset()
+        [Theory]
+        [InlineData(8)]
+        [InlineData(16)]
+        public void TextListEntriesReuseEqualStringsAcrossLibraryOffsets(int secondOffset)
         {
             var listTable = new byte[26];
             BinaryPrimitives.WriteUInt32LittleEndian(listTable.AsSpan(16), 1);
@@ -388,9 +390,10 @@ namespace S7CommPlusDriver.Tests
             BinaryPrimitives.WriteUInt32LittleEndian(entryTable.AsSpan(20), 1);
             BinaryPrimitives.WriteUInt32LittleEndian(entryTable.AsSpan(24), 8);
             BinaryPrimitives.WriteUInt32LittleEndian(entryTable.AsSpan(28), 2);
-            BinaryPrimitives.WriteUInt32LittleEndian(entryTable.AsSpan(32), 8);
-            var stringTable = new byte[16];
+            BinaryPrimitives.WriteUInt32LittleEndian(entryTable.AsSpan(32), (uint)secondOffset);
+            var stringTable = new byte[24];
             WriteText(stringTable, 8, "Same");
+            WriteText(stringTable, secondOffset, "Same");
             var lists = new List<S7CommPlusTextList>();
 
             var result = S7CommPlusTextListService.DecodeTextListLibrary(
