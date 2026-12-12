@@ -407,6 +407,34 @@ namespace S7CommPlusDriver.Tests
         }
 
         [Fact]
+        public void LargeTextListsPreserveExactMatchesGapsAndFirstMatchPriority()
+        {
+            var entries = new List<S7CommPlusTextListEntry>();
+            for (var i = -32; i <= 32; i += 2)
+            {
+                entries.Add(new S7CommPlusTextListEntry(i, i, i.ToString()));
+            }
+            var sorted = new S7CommPlusTextList(1, 1031, S7CommPlusTextListScope.LanguageSpecific, entries);
+            foreach (var entry in entries)
+            {
+                Assert.True(sorted.TryResolve(entry.From, out var text));
+                Assert.Equal(entry.Text, text);
+                Assert.False(sorted.TryResolve(entry.From + 1, out var missing));
+                Assert.Null(missing);
+            }
+            Assert.False(sorted.TryResolve(int.MinValue, out _));
+            Assert.False(sorted.TryResolve(int.MaxValue, out _));
+
+            entries.Insert(0, new S7CommPlusTextListEntry(-32, 32, "Range"));
+            entries.Add(new S7CommPlusTextListEntry(0, 0, "Duplicate"));
+            var mixed = new S7CommPlusTextList(1, 1031, S7CommPlusTextListScope.LanguageSpecific, entries);
+            Assert.True(mixed.TryResolve(0, out var exact));
+            Assert.Equal("0", exact);
+            Assert.True(mixed.TryResolve(1, out var range));
+            Assert.Equal("Range", range);
+        }
+
+        [Fact]
         public void TextListResolutionUsesExactValuesBeforeRangesWithoutChangingEntryOrder()
         {
             var entries = new[]
