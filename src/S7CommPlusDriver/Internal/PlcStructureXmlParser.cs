@@ -13,19 +13,28 @@ namespace S7CommPlusDriver.Internal
         public static S7CommPlusPlcStructureSnapshot CreateSnapshot(string xml)
         {
             xml ??= string.Empty;
-            var structure = Parse(xml);
+            return CreateSnapshot(xml, string.IsNullOrWhiteSpace(xml) ? null : XDocument.Parse(xml));
+        }
+
+        internal static S7CommPlusPlcStructureSnapshot CreateSnapshot(string xml, XDocument document)
+        {
+            var structure = ParseDocument(document);
             var marker = CreateProgramChangeMarker(xml, structure);
             return new S7CommPlusPlcStructureSnapshot(xml, marker, structure);
         }
 
         public static IReadOnlyList<S7CommPlusPlcStructureNode> Parse(string xml)
         {
-            if (string.IsNullOrWhiteSpace(xml))
+            return ParseDocument(string.IsNullOrWhiteSpace(xml) ? null : XDocument.Parse(xml));
+        }
+
+        private static IReadOnlyList<S7CommPlusPlcStructureNode> ParseDocument(XDocument document)
+        {
+            if (document == null)
             {
                 return Array.Empty<S7CommPlusPlcStructureNode>();
             }
 
-            var document = XDocument.Parse(xml);
             var entities = document
                 .Descendants()
                 .Where(element => element.Name.LocalName == "Entity")

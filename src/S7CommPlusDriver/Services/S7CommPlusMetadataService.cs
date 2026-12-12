@@ -133,7 +133,6 @@ namespace S7CommPlusDriver
         public int GetPlcStructureXml(out S7CommPlusPlcStructureSnapshot plcStructure)
         {
             int res;
-            Browser vars = new Browser();
             ExploreRequest exploreReq;
             ExploreResponse exploreRes;
             plcStructure = PlcStructureXmlParser.CreateSnapshot(string.Empty);
@@ -168,10 +167,11 @@ namespace S7CommPlusDriver
                 BlobDecompressor bd3 = new BlobDecompressor();
                 var v = attr.GetValue();
                 var xml = bd3.decompress(v, 0);
-                plcStructure = PlcStructureXmlParser.CreateSnapshot(xml);
+                var document = XDocument.Parse(xml);
+                plcStructure = PlcStructureXmlParser.CreateSnapshot(xml, document);
                 failsafeCompliance.Clear();
                 engineeringVersions.Clear();
-                foreach (var entity in XDocument.Parse(xml).Descendants("Entity"))
+                foreach (var entity in document.Descendants("Entity"))
                     if (uint.TryParse((string)entity.Attribute("Rid"), out var relationId) && entity.Element("Header") != null)
                     {
                         var compatibility = (string)entity.Element("Header").Attribute("Compatibility");

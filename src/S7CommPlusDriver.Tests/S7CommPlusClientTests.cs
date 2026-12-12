@@ -1116,6 +1116,25 @@ namespace S7CommPlusDriver.Tests
             Assert.Throws<InvalidDataException>(() => S7p.DecodeInt64Vlq(new MemoryStream(new byte[] { 0x80 }), out _));
         }
 
+#if !NETFRAMEWORK
+        [Fact]
+        public void BlobDecompressorGrowsAcrossChunksAndHonorsNonPowerOfTwoLimit()
+        {
+            var xml = "<Root>" + new string('ä', 80000) + "</Root>";
+            var bytes = Encoding.UTF8.GetBytes(xml);
+            using var compressed = new MemoryStream();
+            using (var zlib = new ZLibStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
+            {
+                zlib.Write(bytes);
+            }
+
+            var payload = compressed.ToArray();
+            var decompressor = new BlobDecompressor();
+            Assert.Equal(xml, decompressor.decompress(payload, 0, bytes.Length + 17));
+            Assert.Throws<InvalidDataException>(() => decompressor.decompress(payload, 0, bytes.Length - 1));
+        }
+#endif
+
         [Fact]
         public void BlobDecompressorReturnsPayloadWhenOnlyZlibTrailerIsMissing()
         {
