@@ -943,20 +943,15 @@ namespace S7CommPlusDriver
                         var legacyBodyPos = dataPos + LegacyDigestFieldLength;
                         var legacyBodyLen = dataLen - LegacyDigestFieldLength;
                         var previousBodyLen = Math.Max(0, (int)m_ReceivedTempPDU.Length - 1);
-                        var digestData = previousBodyLen == 0
-                            ? PDU
-                            : BuildLegacyAccumulatedDigestData(PDU, legacyBodyPos, legacyBodyLen, previousBodyLen);
-                        var digestDataOffset = previousBodyLen == 0 ? legacyBodyPos : 0;
-                        var digestDataLen = previousBodyLen + legacyBodyLen;
                         // Siemens OMS verifies the first protected large frame, then sets an internal
                         // "MAC already verified" flag for continuation fragments in the same logical PDU.
                         var legacyDigestVerified = previousBodyLen == 0;
                         var legacyDigestMatched = !legacyDigestVerified || TryVerifyLegacyDigest(
                                 PDU,
                                 dataPos,
-                                digestData,
-                                digestDataOffset,
-                                digestDataLen);
+                                PDU,
+                                legacyBodyPos,
+                                legacyBodyLen);
                         TraceLegacyDigestReceive(
                             PDU,
                             len,
@@ -964,9 +959,6 @@ namespace S7CommPlusDriver
                             legacyBodyPos,
                             legacyBodyLen,
                             previousBodyLen,
-                            digestData,
-                            digestDataOffset,
-                            digestDataLen,
                             legacyDigestVerified,
                             legacyDigestMatched);
                         if (legacyDigestVerified && !legacyDigestMatched)

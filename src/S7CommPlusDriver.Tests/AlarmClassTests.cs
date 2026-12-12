@@ -12,6 +12,32 @@ namespace S7CommPlusDriver.Tests
     public sealed class AlarmClassTests
     {
         [Fact]
+        public async Task DisablingReplayPreservesInitialDeliveryAndStopsRetainingLiveAlarms()
+        {
+            await using var subscription = new S7CommPlusAlarmSubscription(new[] { 1031 }, 1031, null);
+            var notification = new Notification(2)
+            {
+                P2Objects = new List<PObject> { AlarmObject(37) },
+                P2ReturnValue = (byte)S7CommPlusNotificationReturnCode.AlarmObject
+            };
+            for (var i = 0; i < 300; i++) subscription.Publish(notification);
+            Assert.Equal(256, subscription.BufferedNotificationCount);
+
+            var replayed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var count = 0;
+            subscription.NotificationReceived += (_, _) =>
+            {
+                if (Interlocked.Increment(ref count) == 256) replayed.TrySetResult(true);
+            };
+            subscription.DisableNotificationReplay();
+            await RuntimeCompatibility.WaitAsync(replayed.Task, TimeSpan.FromSeconds(5));
+            Assert.Equal(0, subscription.BufferedNotificationCount);
+            subscription.Publish(notification);
+            Assert.Equal(257, count);
+            Assert.Equal(0, subscription.BufferedNotificationCount);
+        }
+
+        [Fact]
         public void ReadsDownloadedClassNamesAndMergesTranslationsAcrossBlocks()
         {
             var parent = new PObject(3, Ids.PLCProgram_Class_Rid, 0);

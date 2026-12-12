@@ -376,8 +376,10 @@ namespace S7CommPlusDriver.Tests
                 });
         }
 
-        [Fact]
-        public void TextListEntriesReuseStringsReferencedByTheSameLibraryOffset()
+        [Theory]
+        [InlineData(8)]
+        [InlineData(16)]
+        public void TextListEntriesReuseEqualStringsAcrossLibraryOffsets(int secondOffset)
         {
             var listTable = new byte[26];
             BinaryPrimitives.WriteUInt32LittleEndian(listTable.AsSpan(16), 1);
@@ -388,9 +390,10 @@ namespace S7CommPlusDriver.Tests
             BinaryPrimitives.WriteUInt32LittleEndian(entryTable.AsSpan(20), 1);
             BinaryPrimitives.WriteUInt32LittleEndian(entryTable.AsSpan(24), 8);
             BinaryPrimitives.WriteUInt32LittleEndian(entryTable.AsSpan(28), 2);
-            BinaryPrimitives.WriteUInt32LittleEndian(entryTable.AsSpan(32), 8);
-            var stringTable = new byte[16];
+            BinaryPrimitives.WriteUInt32LittleEndian(entryTable.AsSpan(32), (uint)secondOffset);
+            var stringTable = new byte[24];
             WriteText(stringTable, 8, "Same");
+            WriteText(stringTable, secondOffset, "Same");
             var lists = new List<S7CommPlusTextList>();
 
             var result = S7CommPlusTextListService.DecodeTextListLibrary(
@@ -404,6 +407,34 @@ namespace S7CommPlusDriver.Tests
             Assert.Equal(0, result);
             var list = Assert.Single(lists);
             Assert.Same(list.Entries[0].Text, list.Entries[1].Text);
+        }
+
+        [Fact]
+        public void LargeTextListsPreserveExactMatchesGapsAndFirstMatchPriority()
+        {
+            var entries = new List<S7CommPlusTextListEntry>();
+            for (var i = -32; i <= 32; i += 2)
+            {
+                entries.Add(new S7CommPlusTextListEntry(i, i, i.ToString()));
+            }
+            var sorted = new S7CommPlusTextList(1, 1031, S7CommPlusTextListScope.LanguageSpecific, entries);
+            foreach (var entry in entries)
+            {
+                Assert.True(sorted.TryResolve(entry.From, out var text));
+                Assert.Equal(entry.Text, text);
+                Assert.False(sorted.TryResolve(entry.From + 1, out var missing));
+                Assert.Null(missing);
+            }
+            Assert.False(sorted.TryResolve(int.MinValue, out _));
+            Assert.False(sorted.TryResolve(int.MaxValue, out _));
+
+            entries.Insert(0, new S7CommPlusTextListEntry(-32, 32, "Range"));
+            entries.Add(new S7CommPlusTextListEntry(0, 0, "Duplicate"));
+            var mixed = new S7CommPlusTextList(1, 1031, S7CommPlusTextListScope.LanguageSpecific, entries);
+            Assert.True(mixed.TryResolve(0, out var exact));
+            Assert.Equal("0", exact);
+            Assert.True(mixed.TryResolve(1, out var range));
+            Assert.Equal("Range", range);
         }
 
         [Fact]

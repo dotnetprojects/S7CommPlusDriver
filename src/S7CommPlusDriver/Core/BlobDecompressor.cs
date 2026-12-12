@@ -161,8 +161,8 @@ namespace S7CommPlusDriver
                             "Blob decompression exceeded the configured {0}-byte output limit.",
                             maximumOutputLength));
                     }
-                    // need more memory
-                    int newLength = Math.Min(maximumOutputLength, checked(uncomp_length + BLOB_DECOMPRESS_BUFSIZE));
+                    // Grow geometrically to avoid copying the entire XML for each 16 KiB chunk.
+                    int newLength = (int)Math.Min(maximumOutputLength, 2L * uncomp_length);
                     Array.Resize(ref uncompressed_blob, newLength);
                     z.next_out = uncompressed_blob;
                     z.next_out_index = uncomp_length;
@@ -179,15 +179,6 @@ namespace S7CommPlusDriver
             int producedLength = checked((int)z.total_out);
             if (retcode == zlibConst.Z_STREAM_END || (retcode == zlibConst.Z_BUF_ERROR && producedLength > 0))
             {
-                if (producedLength > 0)
-                {
-                    if (z.avail_out == 0)
-                    {
-                        // need one more byte for string null terminator
-                        Array.Resize(ref uncompressed_blob, producedLength + 1);
-                    }
-                    uncompressed_blob[producedLength] = 0x00;
-                }
                 if (retcode == zlibConst.Z_BUF_ERROR)
                 {
                     System.Diagnostics.Trace.WriteLine(String.Format("BlobDecompressor: Blob ended without a zlib stream trailer; returning {0} decompressed bytes.", producedLength));

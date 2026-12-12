@@ -35,6 +35,7 @@ namespace S7CommPlusDriver
     public sealed class S7CommPlusTextList
     {
         private readonly S7CommPlusTextListEntry[] _entries;
+        private readonly bool _useBinarySearch;
 
         public S7CommPlusTextList(int listId, int languageId, S7CommPlusTextListScope scope, IEnumerable<S7CommPlusTextListEntry> entries)
             : this(listId, languageId, scope, S7CommPlusTextListType.Unknown, entries)
@@ -42,13 +43,8 @@ namespace S7CommPlusDriver
         }
 
         public S7CommPlusTextList(int listId, int languageId, S7CommPlusTextListScope scope, S7CommPlusTextListType textListType, IEnumerable<S7CommPlusTextListEntry> entries)
+            : this(listId, languageId, scope, textListType, CreateEntries(entries))
         {
-            ListId = listId;
-            LanguageId = languageId;
-            Scope = scope;
-            TextListType = textListType;
-            _entries = CreateEntries(entries);
-            Entries = Array.AsReadOnly(_entries);
         }
 
         internal S7CommPlusTextList(
@@ -64,6 +60,19 @@ namespace S7CommPlusDriver
             TextListType = textListType;
             _entries = ownedEntries ?? Array.Empty<S7CommPlusTextListEntry>();
             Entries = Array.AsReadOnly(_entries);
+            _useBinarySearch = _entries.Length >= 16 && HasOrderedExactValues(_entries);
+        }
+
+        private static bool HasOrderedExactValues(S7CommPlusTextListEntry[] entries)
+        {
+            for (var i = 0; i < entries.Length; i++)
+            {
+                if (entries[i].IsRange || (i > 0 && entries[i - 1].From >= entries[i].From))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         public int ListId { get; }
@@ -81,6 +90,24 @@ namespace S7CommPlusDriver
             }
 
             var intValue = (int)value;
+            if (_useBinarySearch)
+            {
+                var low = 0;
+                var high = _entries.Length - 1;
+                while (low <= high)
+                {
+                    var middle = low + ((high - low) / 2);
+                    var entry = _entries[middle];
+                    if (entry.From == intValue)
+                    {
+                        text = entry.Text;
+                        return true;
+                    }
+                    if (entry.From < intValue) low = middle + 1;
+                    else high = middle - 1;
+                }
+                return false;
+            }
             foreach (var entry in _entries)
             {
                 if (!entry.IsRange)

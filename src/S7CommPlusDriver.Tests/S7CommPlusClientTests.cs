@@ -880,6 +880,34 @@ namespace S7CommPlusDriver.Tests
             Assert.True(result.Items[0].IsSuccess);
         }
 
+        [Theory]
+        [InlineData(2)]
+        [InlineData(3)]
+        public async Task ShortReadReplyPreservesMissingItemAndFollowingBatchPositions(int count)
+        {
+            var fake = new FakeS7CommPlusSession
+            {
+                CachedCommunicationResources = new S7CommPlusCommunicationResourceSnapshot(2, 2),
+                ReadHandler = _ => (0, new List<object?> { new ValueInt(1) }, new List<ulong> { 0 })
+            };
+            await using var client = CreateClient(fake);
+            var tags = Enumerable.Range(1, count)
+                .Select(i => PlcTags.TagFactory($"DB.Value[{i}]", new ItemAddress($"8A0E0001.{i:X}"),
+                    Softdatatype.S7COMMP_SOFTDATATYPE_INT))
+                .ToList();
+
+            var result = await client.ReadAsync(tags);
+
+            Assert.Equal(count, result.Items.Count);
+            Assert.True(result.Items[0].IsSuccess);
+            Assert.Equal(ulong.MaxValue, result.Items[1].ItemError);
+            if (count == 3)
+            {
+                Assert.True(result.Items[2].IsSuccess);
+                Assert.Same(tags[2], result.Items[2].Tag);
+            }
+        }
+
         [Fact]
         public async Task ReconnectKeepsNegotiatedReadBatchSize()
         {
@@ -1116,6 +1144,25 @@ namespace S7CommPlusDriver.Tests
             Assert.Throws<InvalidDataException>(() => S7p.DecodeInt64Vlq(new MemoryStream(new byte[] { 0x80 }), out _));
         }
 
+#if !NETFRAMEWORK
+        [Fact]
+        public void BlobDecompressorGrowsAcrossChunksAndHonorsNonPowerOfTwoLimit()
+        {
+            var xml = "<Root>" + new string('ä', 80000) + "</Root>";
+            var bytes = Encoding.UTF8.GetBytes(xml);
+            using var compressed = new MemoryStream();
+            using (var zlib = new ZLibStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
+            {
+                zlib.Write(bytes);
+            }
+
+            var payload = compressed.ToArray();
+            var decompressor = new BlobDecompressor();
+            Assert.Equal(xml, decompressor.decompress(payload, 0, bytes.Length + 17));
+            Assert.Throws<InvalidDataException>(() => decompressor.decompress(payload, 0, bytes.Length - 1));
+        }
+#endif
+
         [Fact]
         public void BlobDecompressorReturnsPayloadWhenOnlyZlibTrailerIsMissing()
         {
@@ -1189,6 +1236,7 @@ namespace S7CommPlusDriver.Tests
             var client = CreateClient(fake);
 
             var snapshot = await client.GetPlcStructureXmlAsync();
+            Assert.Equal(snapshot.ProgramChangeMarker.StructureHash, await client.GetPlcStructureHashAsync());
             var structure = await client.BrowseBlockStructureAsync();
 
             Assert.Equal(xml, snapshot.Xml);

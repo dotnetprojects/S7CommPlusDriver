@@ -672,9 +672,6 @@ namespace S7CommPlusDriver
             int bodyOffset,
             int bodyLength,
             int previousBodyLength,
-            byte[] accumulatedData,
-            int accumulatedDataOffset,
-            int accumulatedDataLength,
             bool verified,
             bool matched)
         {
@@ -687,6 +684,12 @@ namespace S7CommPlusDriver
             try
             {
                 Directory.CreateDirectory(traceDirectory);
+                // Only diagnostic tracing needs a contiguous copy of prior fragments.
+                var accumulatedData = previousBodyLength == 0
+                    ? pdu
+                    : BuildLegacyAccumulatedDigestData(pdu, bodyOffset, bodyLength, previousBodyLength);
+                var accumulatedDataOffset = previousBodyLength == 0 ? bodyOffset : 0;
+                var accumulatedDataLength = previousBodyLength + bodyLength;
                 Span<byte> currentBodyDigest = stackalloc byte[LegacyDigestLength];
                 Span<byte> accumulatedDigest = stackalloc byte[LegacyDigestLength];
                 HarpoPacketDigest.CalculateDigest(currentBodyDigest, pdu.AsSpan(bodyOffset, bodyLength), m_LegacySessionKey.AsSpan());
@@ -816,9 +819,6 @@ namespace S7CommPlusDriver
             int bodyOffset,
             int bodyLength,
             int previousBodyLength,
-            byte[] accumulatedData,
-            int accumulatedDataOffset,
-            int accumulatedDataLength,
             bool verified,
             bool matched)
         {

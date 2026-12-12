@@ -18,6 +18,7 @@ namespace S7CommPlusDriver
         int BrowseVariables(bool expandPrimitiveArrayElements, out List<VarInfo> variables);
         int BrowseBlocks(out List<S7CommPlusBlockInfo> blocks);
         int GetPlcStructureXml(out S7CommPlusPlcStructureSnapshot plcStructure);
+        int GetPlcStructureHash(out string hash);
         int GetBlockContent(uint relationId, out S7CommPlusClientBlockContent blockContent);
 
         /// <summary>

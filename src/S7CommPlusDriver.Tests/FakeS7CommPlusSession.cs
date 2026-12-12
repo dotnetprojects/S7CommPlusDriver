@@ -155,6 +155,13 @@ namespace S7CommPlusDriver.Tests
             return result.Error;
         }
 
+        public int GetPlcStructureHash(out string hash)
+        {
+            var error = GetPlcStructureXml(out var snapshot);
+            hash = snapshot.ProgramChangeMarker.StructureHash;
+            return error;
+        }
+
         public int GetPlcStructureXml(out S7CommPlusPlcStructureSnapshot plcStructure)
         {
             var result = PlcStructureXmlHandler?.Invoke() ?? (0, string.Empty);

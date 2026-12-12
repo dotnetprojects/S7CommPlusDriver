@@ -38,7 +38,9 @@ namespace S7CommPlusDriver
             }
 
             var lists = new List<S7CommPlusTextList>();
-            var result = TryReadLibrary(0, TextListLibraryBaseRelationId, S7CommPlusTextListScope.LanguageIndependent, lists);
+            // Share identical translations across languages only for the lifetime of this catalog.
+            var texts = new HashSet<string>(StringComparer.Ordinal);
+            var result = TryReadLibrary(0, TextListLibraryBaseRelationId, S7CommPlusTextListScope.LanguageIndependent, lists, texts);
             if (result != 0)
             {
                 return result;
@@ -55,7 +57,7 @@ namespace S7CommPlusDriver
                     languageId,
                     TextListLibraryBaseRelationId + (ushort)languageId,
                     S7CommPlusTextListScope.LanguageSpecific,
-                    lists);
+                    lists, texts);
                 if (result != 0)
                 {
                     return result;
@@ -66,7 +68,7 @@ namespace S7CommPlusDriver
             return 0;
         }
 
-        private int TryReadLibrary(int languageId, uint relationId, S7CommPlusTextListScope scope, List<S7CommPlusTextList> lists)
+        private int TryReadLibrary(int languageId, uint relationId, S7CommPlusTextListScope scope, List<S7CommPlusTextList> lists, HashSet<string> texts)
         {
             var result = _requests.Explore(relationId, null, out var response, exploreChildsRecursive: 0);
             if (result != 0)
@@ -95,7 +97,7 @@ namespace S7CommPlusDriver
                 return S7Consts.errIsoInvalidPDU;
             }
 
-            return DecodeTextListLibrary(offsets[0].GetValue(), offsets[1].GetValue(), strings, languageId, scope, lists);
+            return DecodeTextListLibrary(offsets[0].GetValue(), offsets[1].GetValue(), strings, languageId, scope, lists, texts);
         }
 
         /// <summary>
@@ -107,6 +109,7 @@ namespace S7CommPlusDriver
         /// <param name="languageId">The LCID represented by the library, or zero for language-independent lists.</param>
         /// <param name="scope">Identifies whether the source library is language-independent or language-specific.</param>
         /// <param name="lists">Receives successfully decoded lists.</param>
+        /// <param name="texts">Optional shared texts for the libraries in this catalog.</param>
         /// <returns>Zero when every referenced table entry is valid; otherwise the S7 invalid-PDU error.</returns>
         internal static int DecodeTextListLibrary(
             byte[] listTable,
@@ -114,7 +117,8 @@ namespace S7CommPlusDriver
             byte[] stringTable,
             int languageId,
             S7CommPlusTextListScope scope,
-            List<S7CommPlusTextList> lists)
+            List<S7CommPlusTextList> lists,
+            HashSet<string> texts = null)
         {
             if (listTable == null || entryTable == null || stringTable == null || listTable.Length < 20)
             {
@@ -128,6 +132,7 @@ namespace S7CommPlusDriver
             }
             pos += 4;
             var decodedTexts = new Dictionary<uint, string>();
+            texts ??= new HashSet<string>(StringComparer.Ordinal);
 
             for (var i = 0; i < listCount; i++)
             {
@@ -143,6 +148,18 @@ namespace S7CommPlusDriver
                     return S7Consts.errIsoInvalidPDU;
                 }
 
+                for (var index = 0; index < entries.Length; index++)
+                {
+                    var entry = entries[index];
+                    if (texts.TryGetValue(entry.Text, out var existing))
+                    {
+                        entries[index] = new S7CommPlusTextListEntry(entry.From, entry.To, existing);
+                    }
+                    else
+                    {
+                        texts.Add(entry.Text);
+                    }
+                }
                 lists.Add(new S7CommPlusTextList(listId, languageId, scope, ClassifyTextList(listId), entries));
             }
 

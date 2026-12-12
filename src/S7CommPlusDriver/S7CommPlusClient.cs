@@ -422,6 +422,20 @@ namespace S7CommPlusDriver
             }, cancellationToken);
         }
 
+        /// <summary>
+        /// Reads the current PLC structure and returns the same XML hash as the full snapshot.
+        /// Unchanged compressed data does not require another decompression or XML parse.
+        /// </summary>
+        public Task<string> GetPlcStructureHashAsync(CancellationToken cancellationToken = default)
+        {
+            return ExecuteReadOperationAsync("GetPlcStructureHash", session =>
+            {
+                var error = session.GetPlcStructureHash(out var hash);
+                ThrowIfError("GetPlcStructureHash", error);
+                return hash;
+            }, cancellationToken);
+        }
+
         public Task<S7CommPlusPlcStructureSnapshot> GetPlcStructureXmlAsync(CancellationToken cancellationToken = default)
         {
             return ExecuteReadOperationAsync("GetPlcStructureXml", session =>
@@ -1663,19 +1677,27 @@ namespace S7CommPlusDriver
                 ThrowIfError("ReadTags", error);
                 return (bulkValues, bulkErrors);
             }
+            (List<object>, List<ulong>) ReadBatch(int start, int count)
+            {
+                var addresses = new List<ItemAddress>(count);
+                for (var index = 0; index < count; index++)
+                {
+                    addresses.Add(requestTags[start + index].Address);
+                }
+                var error = session.ReadValues(addresses, out var batchValues, out var batchErrors);
+                ThrowIfError("ReadTags", error);
+                return (batchValues, batchErrors);
+            }
+            if (requestTags.Count > 0 && requestTags.Count <= _tagsPerReadRequestMax)
+            {
+                return ReadBatch(0, requestTags.Count);
+            }
             var values = new List<object>(requestTags.Count);
             var itemErrors = new List<ulong>(requestTags.Count);
             for (var batchStart = 0; batchStart < requestTags.Count; batchStart += _tagsPerReadRequestMax)
             {
                 var batchCount = Math.Min(_tagsPerReadRequestMax, requestTags.Count - batchStart);
-                var addresses = new List<ItemAddress>(batchCount);
-                for (var index = 0; index < batchCount; index++)
-                {
-                    addresses.Add(requestTags[batchStart + index].Address);
-                }
-
-                var error = session.ReadValues(addresses, out var batchValues, out var batchErrors);
-                ThrowIfError("ReadTags", error);
+                var (batchValues, batchErrors) = ReadBatch(batchStart, batchCount);
                 for (var index = 0; index < batchCount; index++)
                 {
                     values.Add(index < batchValues.Count ? batchValues[index] : null);
