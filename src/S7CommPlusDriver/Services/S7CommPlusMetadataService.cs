@@ -130,12 +130,43 @@ namespace S7CommPlusDriver
             return 0;
         }
 
+        private byte[] _structureFingerprint;
+        private string _structureHash;
+
         public int GetPlcStructureXml(out S7CommPlusPlcStructureSnapshot plcStructure)
+        {
+            _structureFingerprint = null;
+            var error = ReadStructureBlob(out var blob);
+            plcStructure = error == 0 ? ParseStructure(blob) : PlcStructureXmlParser.CreateSnapshot(string.Empty);
+            return error;
+        }
+
+        public int GetPlcStructureHash(out string hash)
+        {
+            var error = ReadStructureBlob(out var blob);
+            hash = error == 0 ? ResolveStructureHash(blob) : null;
+            return error;
+        }
+
+        internal string ResolveStructureHash(byte[] blob)
+        {
+            // Always read the PLC. Only skip parsing when the compressed payload is identical.
+            var fingerprint = RuntimeCompatibility.Sha256(blob);
+            if (_structureFingerprint == null || !fingerprint.SequenceEqual(_structureFingerprint))
+            {
+                var snapshot = ParseStructure(blob);
+                _structureHash = snapshot.ProgramChangeMarker.StructureHash;
+                _structureFingerprint = fingerprint;
+            }
+            return _structureHash;
+        }
+
+        private int ReadStructureBlob(out byte[] blob)
         {
             int res;
             ExploreRequest exploreReq;
             ExploreResponse exploreRes;
-            plcStructure = PlcStructureXmlParser.CreateSnapshot(string.Empty);
+            blob = null;
 
             #region Read all objects
 
@@ -162,34 +193,34 @@ namespace S7CommPlusDriver
                 // proof of a bad password, and must not be reported as a socket failure.
                 return S7Consts.errS7CommPlusMetadataUnavailable;
             }
-            if (attr != null)
-            {
-                BlobDecompressor bd3 = new BlobDecompressor();
-                var v = attr.GetValue();
-                var xml = bd3.decompress(v, 0);
-                var document = XDocument.Parse(xml);
-                plcStructure = PlcStructureXmlParser.CreateSnapshot(xml, document);
-                failsafeCompliance.Clear();
-                engineeringVersions.Clear();
-                foreach (var entity in document.Descendants("Entity"))
-                    if (uint.TryParse((string)entity.Attribute("Rid"), out var relationId) && entity.Element("Header") != null)
-                    {
-                        var compatibility = (string)entity.Element("Header").Attribute("Compatibility");
-                        if (!string.IsNullOrEmpty(compatibility)) engineeringVersions[relationId] = compatibility;
-                        var compliant = entity.Descendants("FailsafeFingerprint").FirstOrDefault(item => (string)item.Attribute("Id") == "FCompliant");
-                        if (bool.TryParse((string)compliant?.Attribute("Data"), out var value)) failsafeCompliance[relationId] = value;
-                        if ((string)entity.Element("Header").Attribute("Type") == "UDT")
-                        {
-                            blockClasses[relationId] = Ids.UDT_Class_Rid;
-                            var header = new PObject(relationId, Ids.UDT_Class_Rid, 0);
-                            header.Attributes[Ids.ObjectVariableTypeName] = new ValueWString((string)entity.Element("Header").Attribute("Name"));
-                            header.Attributes[Ids.Block_BlockLanguage] = new ValueUInt(0);
-                            blockHeaders[relationId] = header;
-                        }
-                    }
-            }
-
+            blob = attr.GetValue();
             return 0;
+        }
+
+        private S7CommPlusPlcStructureSnapshot ParseStructure(byte[] blob)
+        {
+            var xml = new BlobDecompressor().decompress(blob, 0);
+            var document = XDocument.Parse(xml);
+            var plcStructure = PlcStructureXmlParser.CreateSnapshot(xml, document);
+            failsafeCompliance.Clear();
+            engineeringVersions.Clear();
+            foreach (var entity in document.Descendants("Entity"))
+                if (uint.TryParse((string)entity.Attribute("Rid"), out var relationId) && entity.Element("Header") != null)
+                {
+                    var compatibility = (string)entity.Element("Header").Attribute("Compatibility");
+                    if (!string.IsNullOrEmpty(compatibility)) engineeringVersions[relationId] = compatibility;
+                    var compliant = entity.Descendants("FailsafeFingerprint").FirstOrDefault(item => (string)item.Attribute("Id") == "FCompliant");
+                    if (bool.TryParse((string)compliant?.Attribute("Data"), out var value)) failsafeCompliance[relationId] = value;
+                    if ((string)entity.Element("Header").Attribute("Type") == "UDT")
+                    {
+                        blockClasses[relationId] = Ids.UDT_Class_Rid;
+                        var header = new PObject(relationId, Ids.UDT_Class_Rid, 0);
+                        header.Attributes[Ids.ObjectVariableTypeName] = new ValueWString((string)entity.Element("Header").Attribute("Name"));
+                        header.Attributes[Ids.Block_BlockLanguage] = new ValueUInt(0);
+                        blockHeaders[relationId] = header;
+                    }
+                }
+            return plcStructure;
         }
 
         private static ValueBlob FindStructureSymbolics(IEnumerable<PObject> objects)

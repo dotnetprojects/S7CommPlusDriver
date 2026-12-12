@@ -1236,6 +1236,7 @@ namespace S7CommPlusDriver.Tests
             var client = CreateClient(fake);
 
             var snapshot = await client.GetPlcStructureXmlAsync();
+            Assert.Equal(snapshot.ProgramChangeMarker.StructureHash, await client.GetPlcStructureHashAsync());
             var structure = await client.BrowseBlockStructureAsync();
 
             Assert.Equal(xml, snapshot.Xml);

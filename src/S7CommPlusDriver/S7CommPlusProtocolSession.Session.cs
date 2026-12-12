@@ -73,6 +73,11 @@ namespace S7CommPlusDriver
             return Metadata.BrowseBlocks(out blocks);
         }
 
+        int IS7CommPlusSession.GetPlcStructureHash(out string hash)
+        {
+            return Metadata.GetPlcStructureHash(out hash);
+        }
+
         int IS7CommPlusSession.GetPlcStructureXml(out S7CommPlusPlcStructureSnapshot plcStructure)
         {
             return Metadata.GetPlcStructureXml(out plcStructure);

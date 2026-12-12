@@ -25,9 +25,38 @@ namespace S7CommPlusDriver.Tests
                     return stream.ToArray();
                 }
             };
-            var result = new S7CommPlusMetadataService(session).GetPlcStructureXml(out _);
+            var service = new S7CommPlusMetadataService(session);
+            var result = service.GetPlcStructureXml(out _);
             Assert.Equal(expected, result);
+            Assert.Equal(expected, service.GetPlcStructureHash(out var hash));
+            Assert.Null(hash);
         }
+
+#if NET8_0_OR_GREATER
+        [Fact]
+        public void StructureHashTracksPayloadChangesAndRejectsMalformedUpdates()
+        {
+            static byte[] Compress(string text)
+            {
+                using var buffer = new MemoryStream();
+                using (var stream = new System.IO.Compression.ZLibStream(buffer, System.IO.Compression.CompressionLevel.Fastest, true))
+                {
+                    stream.Write(System.Text.Encoding.UTF8.GetBytes(text));
+                }
+                return buffer.ToArray();
+            }
+            var service = new S7CommPlusMetadataService(new RespondingProtocolSession());
+            const string first = "<Root version='1'/>";
+            const string second = "<Root version='2'/>";
+            var expected = PlcStructureXmlParser.CreateSnapshot(first).ProgramChangeMarker.StructureHash;
+            Assert.Equal(expected, service.ResolveStructureHash(Compress(first)));
+            Assert.Equal(expected, service.ResolveStructureHash(Compress(first)));
+            Assert.Throws<System.Xml.XmlException>(() => service.ResolveStructureHash(Compress("<Root")));
+            Assert.Equal(PlcStructureXmlParser.CreateSnapshot(second).ProgramChangeMarker.StructureHash,
+                service.ResolveStructureHash(Compress(second)));
+            Assert.Equal(expected, service.ResolveStructureHash(Compress(first)));
+        }
+#endif
 
         [Theory]
         [InlineData(0UL, 0)]

@@ -422,6 +422,20 @@ namespace S7CommPlusDriver
             }, cancellationToken);
         }
 
+        /// <summary>
+        /// Reads the current PLC structure and returns the same XML hash as the full snapshot.
+        /// Unchanged compressed data does not require another decompression or XML parse.
+        /// </summary>
+        public Task<string> GetPlcStructureHashAsync(CancellationToken cancellationToken = default)
+        {
+            return ExecuteReadOperationAsync("GetPlcStructureHash", session =>
+            {
+                var error = session.GetPlcStructureHash(out var hash);
+                ThrowIfError("GetPlcStructureHash", error);
+                return hash;
+            }, cancellationToken);
+        }
+
         public Task<S7CommPlusPlcStructureSnapshot> GetPlcStructureXmlAsync(CancellationToken cancellationToken = default)
         {
             return ExecuteReadOperationAsync("GetPlcStructureXml", session =>
