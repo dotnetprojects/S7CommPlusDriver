@@ -340,7 +340,7 @@ namespace S7CommPlusDriver
     {
         private const int MaxReplayNotifications = 256;
         private readonly object _notificationLock = new object();
-        private readonly Queue<S7CommPlusAlarmNotification> _notificationReplay = new Queue<S7CommPlusAlarmNotification>();
+        private Queue<S7CommPlusAlarmNotification> _notificationReplay = new Queue<S7CommPlusAlarmNotification>();
         private readonly Func<string, long, int, string> _textListResolver;
         private readonly IReadOnlyDictionary<ushort, string> _alarmClassNames;
         private EventHandler<S7CommPlusAlarmNotificationEventArgs> _notificationReceived;
@@ -364,6 +364,29 @@ namespace S7CommPlusDriver
             _alarmClassNames = alarmClassNames ?? new Dictionary<ushort, string>();
         }
 
+        internal int BufferedNotificationCount
+        {
+            get
+            {
+                lock (_notificationLock)
+                {
+                    return _notificationReplay?.Count ?? 0;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Releases the buffered notifications and stops retaining future notifications for late subscribers.
+        /// Attach all handlers first so they receive the initial replay. Already scheduled delivery is unaffected.
+        /// </summary>
+        public void DisableNotificationReplay()
+        {
+            lock (_notificationLock)
+            {
+                _notificationReplay = null;
+            }
+        }
+
         public event EventHandler<S7CommPlusAlarmNotificationEventArgs> NotificationReceived
         {
             add
@@ -372,7 +395,7 @@ namespace S7CommPlusDriver
                 lock (_notificationLock)
                 {
                     _notificationReceived += value;
-                    replay = _notificationReplay.ToArray();
+                    replay = _notificationReplay?.ToArray() ?? Array.Empty<S7CommPlusAlarmNotification>();
                 }
 
                 if (value != null && replay.Length > 0)
@@ -446,10 +469,13 @@ namespace S7CommPlusDriver
             EventHandler<S7CommPlusAlarmNotificationEventArgs> handler;
             lock (_notificationLock)
             {
-                _notificationReplay.Enqueue(alarmNotification);
-                while (_notificationReplay.Count > MaxReplayNotifications)
+                if (_notificationReplay != null)
                 {
-                    _notificationReplay.Dequeue();
+                    if (_notificationReplay.Count == MaxReplayNotifications)
+                    {
+                        _notificationReplay.Dequeue();
+                    }
+                    _notificationReplay.Enqueue(alarmNotification);
                 }
                 handler = _notificationReceived;
             }
