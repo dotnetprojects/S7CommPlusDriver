@@ -11,8 +11,8 @@ using System.Threading.Tasks;
 
 namespace S7CommPlusDriver
 {
-    /// <summary>Reports how many scalar tag values have been written by one batched write operation.</summary>
-    /// <param name="Processed">Number of scalar tag values written so far.</param>
+    /// <summary>Reports how many scalar tag values have been processed by one batched write operation.</summary>
+    /// <param name="Processed">Number of scalar tag values processed so far, including individual failures. Check the write results for success.</param>
     /// <param name="Total">Total number of scalar tag values in the operation.</param>
     public sealed record S7CommPlusWriteProgress(int Processed, int Total);
 
@@ -1610,69 +1610,15 @@ namespace S7CommPlusDriver
             }, cancellationToken);
         }
 
+        /// <summary>Writes resolved tags with one request timeout for the entire write operation.</summary>
         public Task<S7CommPlusBatchResult<S7CommPlusWriteResult>> WriteAsync(IEnumerable<PlcTag> tags, CancellationToken cancellationToken = default)
         {
-            if (tags == null)
-            {
-                throw new ArgumentNullException(nameof(tags));
-            }
-
-            var tagList = tags as IReadOnlyList<PlcTag> ?? tags.ToList();
-            if (tagList.Any(tag => tag == null))
-            {
-                throw new ArgumentException("Tag list cannot contain null entries.", nameof(tags));
-            }
-            if (tagList.Count == 0)
-            {
-                return Task.FromResult(new S7CommPlusBatchResult<S7CommPlusWriteResult>(Array.Empty<S7CommPlusWriteResult>()));
-            }
-
-            return ExecuteWriteOperationAsync("WriteTags", session =>
-            {
-                foreach (var tag in tagList)
-                {
-                    tag.PrepareAggregateWrite();
-                }
-                var requestTags = ExpandAggregateTags(tagList);
-                var itemErrors = WriteTagValuesInBatches(session, requestTags);
-                var items = new List<S7CommPlusWriteResult>(tagList.Count);
-                var requestIndex = 0;
-                foreach (var tag in tagList)
-                {
-                    var aggregateError = 0UL;
-                    if (tag.AggregateElements.Count == 0)
-                    {
-                        var itemError = requestIndex < itemErrors.Count ? itemErrors[requestIndex] : ulong.MaxValue;
-                        aggregateError = itemError;
-                        requestIndex++;
-                    }
-                    else
-                    {
-                        foreach (var elementTag in tag.AggregateElements)
-                        {
-                            var itemError = requestIndex < itemErrors.Count ? itemErrors[requestIndex] : ulong.MaxValue;
-                            elementTag.ProcessWriteResult(itemError);
-                            if (aggregateError == 0 && itemError != 0)
-                            {
-                                aggregateError = itemError;
-                            }
-                            requestIndex++;
-                        }
-                    }
-                    tag.ProcessWriteResult(aggregateError);
-                    items.Add(new S7CommPlusWriteResult(tag.Address, aggregateError));
-                }
-                return new S7CommPlusBatchResult<S7CommPlusWriteResult>(items);
-            }, cancellationToken);
+            return WriteAsyncCore(tags, null, perBatchTimeout: false, cancellationToken);
         }
-        
-        //public Task<S7CommPlusBatchResult<S7CommPlusWriteResult>> WriteAsync(IEnumerable<PlcTag> tags, CancellationToken cancellationToken = default)
-        //{
-        //    return WriteAsyncCore(tags, null, cancellationToken);
-        //}
 
         /// <summary>
         /// Writes resolved tags in PLC-supported batches and reports progress after every completed batch.
+        /// Each batch has its own request timeout. Individual item errors count toward progress.
         /// </summary>
         /// <param name="tags">Tags to write; aggregate arrays are expanded into their scalar elements.</param>
         /// <param name="progress">Optional receiver for monotonic progress updates.</param>
@@ -1682,12 +1628,13 @@ namespace S7CommPlusDriver
             IProgress<S7CommPlusWriteProgress> progress,
             CancellationToken cancellationToken = default)
         {
-            return WriteAsyncCore(tags, progress, cancellationToken);
+            return WriteAsyncCore(tags, progress, perBatchTimeout: true, cancellationToken);
         }
 
         private Task<S7CommPlusBatchResult<S7CommPlusWriteResult>> WriteAsyncCore(
             IEnumerable<PlcTag> tags,
             IProgress<S7CommPlusWriteProgress> progress,
+            bool perBatchTimeout,
             CancellationToken cancellationToken)
         {
             if (tags == null)
@@ -1704,6 +1651,21 @@ namespace S7CommPlusDriver
             {
                 return Task.FromResult(new S7CommPlusBatchResult<S7CommPlusWriteResult>(Array.Empty<S7CommPlusWriteResult>()));
             }
+
+            if (!perBatchTimeout)
+            {
+                return ExecuteWriteOperationAsync("WriteTags", session =>
+                {
+                    var requestTags = PrepareWriteTags(tagList);
+                    var itemErrors = new List<ulong>(requestTags.Count);
+                    while (itemErrors.Count < requestTags.Count)
+                    {
+                        itemErrors.AddRange(WriteTagBatch(session, requestTags, itemErrors.Count));
+                    }
+                    return ApplyWriteResults(tagList, itemErrors);
+                }, cancellationToken);
+            }
+
             if (!_options.WriteEnabled)
             {
                 throw new S7CommPlusWriteDisabledException(Endpoint);
@@ -1713,7 +1675,7 @@ namespace S7CommPlusDriver
         }
 
         /// <summary>
-        /// Writes every expanded tag under its own request deadline while holding the operation gate for the whole operation.
+        /// Writes each batch under its own request deadline while holding the operation gate for the whole operation.
         /// </summary>
         private async Task<S7CommPlusBatchResult<S7CommPlusWriteResult>> WriteTagValuesWithProgressAsync(
             IReadOnlyList<PlcTag> tagList,
@@ -1724,87 +1686,32 @@ namespace S7CommPlusDriver
             await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                try
+                await EnsureConnectedCoreAsync(cancellationToken).ConfigureAwait(false);
+                var requestTags = PrepareWriteTags(tagList);
+                var itemErrors = new List<ulong>(requestTags.Count);
+                var timeout = _operationTimeout.Value ?? _options.RequestTimeout;
+                while (itemErrors.Count < requestTags.Count)
                 {
-                    await EnsureConnectedCoreAsync(cancellationToken).ConfigureAwait(false);
-                    foreach (var tag in tagList)
-                    {
-                        tag.PrepareAggregateWrite();
-                    }
-
-                    var requestTags = ExpandAggregateTags(tagList);
-                    var itemErrors = new List<ulong>(requestTags.Count);
-                    for (var batchStart = 0; batchStart < requestTags.Count; batchStart += _tagsPerWriteRequestMax)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        var batchCount = Math.Min(_tagsPerWriteRequestMax, requestTags.Count - batchStart);
-                        var addresses = new List<ItemAddress>(batchCount);
-                        var values = new List<PValue>(batchCount);
-                        for (var index = 0; index < batchCount; index++)
-                        {
-                            var tag = requestTags[batchStart + index];
-                            addresses.Add(tag.Address);
-                            values.Add(tag.GetWriteValue());
-                        }
-
-                        var operationTimeout = _operationTimeout.Value ?? _options.RequestTimeout;
-                        var (batchErrorCode, batchErrors) = await RunOperationAttemptAsync(
-                            "WriteTags",
-                            session =>
-                            {
-                                var errorCode = session.WriteValues(addresses, values, out var errors);
-                                return (errorCode, errors);
-                            },
-                            operationTimeout,
-                            cancellationToken).ConfigureAwait(false);
-                        ThrowIfError("WriteTags", batchErrorCode);
-                        for (var index = 0; index < batchCount; index++)
-                        {
-                            itemErrors.Add(index < batchErrors.Count ? batchErrors[index] : ulong.MaxValue);
-                        }
-
-                        progress?.Report(new S7CommPlusWriteProgress(batchStart + batchCount, requestTags.Count));
-                    }
-
-                    var items = new List<S7CommPlusWriteResult>(tagList.Count);
-                    var requestIndex = 0;
-                    foreach (var tag in tagList)
-                    {
-                        var aggregateError = 0UL;
-                        if (tag.AggregateElements.Count == 0)
-                        {
-                            var itemError = requestIndex < itemErrors.Count ? itemErrors[requestIndex] : ulong.MaxValue;
-                            aggregateError = itemError;
-                            requestIndex++;
-                        }
-                        else
-                        {
-                            foreach (var elementTag in tag.AggregateElements)
-                            {
-                                var itemError = requestIndex < itemErrors.Count ? itemErrors[requestIndex] : ulong.MaxValue;
-                                elementTag.ProcessWriteResult(itemError);
-                                if (aggregateError == 0 && itemError != 0)
-                                {
-                                    aggregateError = itemError;
-                                }
-                                requestIndex++;
-                            }
-                        }
-                        tag.ProcessWriteResult(aggregateError);
-                        items.Add(new S7CommPlusWriteResult(tag.Address, aggregateError));
-                    }
-
-                    return new S7CommPlusBatchResult<S7CommPlusWriteResult>(items);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var start = itemErrors.Count;
+                    var errors = await RunOperationAttemptAsync(
+                        "WriteTags",
+                        session => WriteTagBatch(session, requestTags, start),
+                        timeout,
+                        cancellationToken).ConfigureAwait(false);
+                    itemErrors.AddRange(errors);
+                    progress?.Report(new S7CommPlusWriteProgress(itemErrors.Count, requestTags.Count));
                 }
-                catch (S7CommPlusException ex)
+                return ApplyWriteResults(tagList, itemErrors);
+            }
+            catch (S7CommPlusException ex)
+            {
+                RaiseCommunicationError(ex);
+                if (ex.IsTransient)
                 {
-                    RaiseCommunicationError(ex);
-                    if (ex.IsTransient)
-                    {
-                        SetState(S7CommPlusConnectionState.Faulted, ex);
-                    }
-                    throw;
+                    SetState(S7CommPlusConnectionState.Faulted, ex);
                 }
+                throw;
             }
             finally
             {
@@ -1858,37 +1765,74 @@ namespace S7CommPlusDriver
             return (values, itemErrors);
         }
 
-        /// <summary>
-        /// Writes resolved tags in PLC-supported item counts and concatenates item errors in request order.
-        /// </summary>
-        /// <param name="session">The connected protocol session that owns the resolved addresses.</param>
-        /// <param name="requestTags">Scalar tags after aggregate arrays have been expanded and populated.</param>
-        /// <returns>All item errors in the same order as <paramref name="requestTags"/>.</returns>
-        private List<ulong> WriteTagValuesInBatches(
-            IS7CommPlusSession session,
-            IReadOnlyList<PlcTag> requestTags)
+        private static IReadOnlyList<PlcTag> PrepareWriteTags(IReadOnlyList<PlcTag> tags)
         {
-            var itemErrors = new List<ulong>(requestTags.Count);
-            for (var batchStart = 0; batchStart < requestTags.Count; batchStart += _tagsPerWriteRequestMax)
+            foreach (var tag in tags)
             {
-                var batchCount = Math.Min(_tagsPerWriteRequestMax, requestTags.Count - batchStart);
-                var addresses = new List<ItemAddress>(batchCount);
-                var values = new List<PValue>(batchCount);
-                for (var index = 0; index < batchCount; index++)
-                {
-                    var tag = requestTags[batchStart + index];
-                    addresses.Add(tag.Address);
-                    values.Add(tag.GetWriteValue());
-                }
-
-                var error = session.WriteValues(addresses, values, out var batchErrors);
-                ThrowIfError("WriteTags", error);
-                for (var index = 0; index < batchCount; index++)
-                {
-                    itemErrors.Add(index < batchErrors.Count ? batchErrors[index] : ulong.MaxValue);
-                }
+                tag.PrepareAggregateWrite();
             }
-            return itemErrors;
+            return ExpandAggregateTags(tags);
+        }
+
+        private List<ulong> WriteTagBatch(IS7CommPlusSession session, IReadOnlyList<PlcTag> requestTags, int batchStart)
+        {
+            var batchCount = Math.Min(_tagsPerWriteRequestMax, requestTags.Count - batchStart);
+            var addresses = new List<ItemAddress>(batchCount);
+            var values = new List<PValue>(batchCount);
+            for (var index = 0; index < batchCount; index++)
+            {
+                var tag = requestTags[batchStart + index];
+                addresses.Add(tag.Address);
+                values.Add(tag.GetWriteValue());
+            }
+
+            var error = session.WriteValues(addresses, values, out var batchErrors);
+            ThrowIfError("WriteTags", error);
+            if (batchErrors.Count == batchCount)
+            {
+                return batchErrors;
+            }
+
+            // Keep subsequent batches aligned even if the PLC returns an unexpected item count.
+            var errors = new List<ulong>(batchCount);
+            for (var index = 0; index < batchCount; index++)
+            {
+                errors.Add(index < batchErrors.Count ? batchErrors[index] : ulong.MaxValue);
+            }
+            return errors;
+        }
+
+        private static S7CommPlusBatchResult<S7CommPlusWriteResult> ApplyWriteResults(
+            IReadOnlyList<PlcTag> tagList, IReadOnlyList<ulong> itemErrors)
+        {
+            var items = new List<S7CommPlusWriteResult>(tagList.Count);
+            var requestIndex = 0;
+            foreach (var tag in tagList)
+            {
+                var aggregateError = 0UL;
+                if (tag.AggregateElements.Count == 0)
+                {
+                    var itemError = requestIndex < itemErrors.Count ? itemErrors[requestIndex] : ulong.MaxValue;
+                    aggregateError = itemError;
+                    requestIndex++;
+                }
+                else
+                {
+                    foreach (var elementTag in tag.AggregateElements)
+                    {
+                        var itemError = requestIndex < itemErrors.Count ? itemErrors[requestIndex] : ulong.MaxValue;
+                        elementTag.ProcessWriteResult(itemError);
+                        if (aggregateError == 0 && itemError != 0)
+                        {
+                            aggregateError = itemError;
+                        }
+                        requestIndex++;
+                    }
+                }
+                tag.ProcessWriteResult(aggregateError);
+                items.Add(new S7CommPlusWriteResult(tag.Address, aggregateError));
+            }
+            return new S7CommPlusBatchResult<S7CommPlusWriteResult>(items);
         }
 
         /// <summary>Expands aggregate array accessors, retaining the caller's list when every tag is scalar.</summary>
