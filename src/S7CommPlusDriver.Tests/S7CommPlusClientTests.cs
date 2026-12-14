@@ -299,6 +299,33 @@ namespace S7CommPlusDriver.Tests
         }
 
         [Fact]
+        public async Task ProgressWriteReportsCompletedBatchesInOrder()
+        {
+            var writtenAddresses = new List<string>();
+            var fake = new FakeS7CommPlusSession
+            {
+                WriteHandler = (addresses, values) =>
+                {
+                    Assert.InRange(addresses.Count, 1, 20);
+                    writtenAddresses.AddRange(addresses.Select(address => address.GetAccessString()));
+                    return (0, new List<ulong>(new ulong[addresses.Count]));
+                },
+            };
+            var aggregate = CreateAggregateUnsignedIntegerTag(25);
+            aggregate.Value = Enumerable.Range(1, 25).Select(value => (uint)value).ToArray();
+            var client = CreateClient(fake, writeEnabled: true);
+            var progress = new RecordingProgress<S7CommPlusWriteProgress>();
+
+            var result = await client.WriteAsync(new[] { aggregate }, progress);
+
+            Assert.True(Assert.Single(result.Items).IsSuccess);
+            Assert.Equal(
+                new[] { new S7CommPlusWriteProgress(20, 25), new S7CommPlusWriteProgress(25, 25) },
+                progress.Values);
+            Assert.Equal(25, writtenAddresses.Distinct(StringComparer.Ordinal).Count());
+        }
+
+        [Fact]
         public async Task InvalidSymbolSyntaxPreservesSymbolAndDoesNotReconnect()
         {
             var syntaxException = new ArgumentException("Expected an array index.", "symbol");
@@ -3032,6 +3059,16 @@ namespace S7CommPlusDriver.Tests
                 blobRootId = 0,
                 value = Encoding.UTF8.GetBytes(text)
             };
+        }
+
+        private sealed class RecordingProgress<T> : IProgress<T>
+        {
+            public List<T> Values { get; } = new List<T>();
+
+            public void Report(T value)
+            {
+                Values.Add(value);
+            }
         }
     }
 }
