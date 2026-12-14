@@ -299,6 +299,90 @@ namespace S7CommPlusDriver.Tests
         }
 
         [Fact]
+        public async Task ProgressWriteReportsCompletedBatchesInOrder()
+        {
+            var writtenAddresses = new List<string>();
+            var fake = new FakeS7CommPlusSession
+            {
+                WriteHandler = (addresses, values) =>
+                {
+                    Assert.InRange(addresses.Count, 1, 20);
+                    writtenAddresses.AddRange(addresses.Select(address => address.GetAccessString()));
+                    return (0, new List<ulong>(new ulong[addresses.Count]));
+                },
+            };
+            var aggregate = CreateAggregateUnsignedIntegerTag(25);
+            aggregate.Value = Enumerable.Range(1, 25).Select(value => (uint)value).ToArray();
+            var client = CreateClient(fake, writeEnabled: true);
+            var progress = new RecordingProgress<S7CommPlusWriteProgress>();
+
+            var result = await client.WriteAsync(new[] { aggregate }, progress);
+
+            Assert.True(Assert.Single(result.Items).IsSuccess);
+            Assert.Equal(
+                new[] { new S7CommPlusWriteProgress(20, 25), new S7CommPlusWriteProgress(25, 25) },
+                progress.Values);
+            Assert.Equal(25, writtenAddresses.Distinct(StringComparer.Ordinal).Count());
+        }
+
+        [Fact]
+        public async Task ProgressWriteStopsBeforeNextBatchWhenCancelled()
+        {
+            using var cancellation = new CancellationTokenSource();
+            var writes = 0;
+            var fake = new FakeS7CommPlusSession
+            {
+                WriteHandler = (addresses, values) =>
+                {
+                    writes++;
+                    return (0, new List<ulong>(new ulong[addresses.Count]));
+                },
+            };
+            var client = CreateClient(fake, writeEnabled: true);
+            var aggregate = CreateAggregateUnsignedIntegerTag(25);
+            aggregate.Value = new uint[25];
+            var progress = new RecordingProgress<S7CommPlusWriteProgress> { OnReport = _ => cancellation.Cancel() };
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => client.WriteAsync(new[] { aggregate }, progress, cancellation.Token));
+
+            Assert.Equal(1, writes);
+            Assert.Equal(new S7CommPlusWriteProgress(20, 25), Assert.Single(progress.Values));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task BatchedWritePreservesFirstItemErrorAcrossBatches(bool reportProgress)
+        {
+            var fake = new FakeS7CommPlusSession
+            {
+                WriteHandler = (addresses, values) =>
+                {
+                    var errors = new ulong[addresses.Count];
+                    errors[0] = addresses.Count == 20 ? 42UL : 43UL;
+                    return (0, errors.ToList());
+                },
+            };
+            var client = CreateClient(fake, writeEnabled: true);
+            var aggregate = CreateAggregateUnsignedIntegerTag(25);
+            aggregate.Value = new uint[25];
+            var progress = new RecordingProgress<S7CommPlusWriteProgress>();
+
+            var result = reportProgress
+                ? await client.WriteAsync(new[] { aggregate }, progress)
+                : await client.WriteAsync(new[] { aggregate });
+
+            Assert.Equal(42UL, Assert.Single(result.Items).ItemError);
+            if (reportProgress)
+            {
+                Assert.Equal(
+                    new[] { new S7CommPlusWriteProgress(20, 25), new S7CommPlusWriteProgress(25, 25) },
+                    progress.Values);
+            }
+        }
+
+        [Fact]
         public async Task InvalidSymbolSyntaxPreservesSymbolAndDoesNotReconnect()
         {
             var syntaxException = new ArgumentException("Expected an array index.", "symbol");
@@ -3032,6 +3116,19 @@ namespace S7CommPlusDriver.Tests
                 blobRootId = 0,
                 value = Encoding.UTF8.GetBytes(text)
             };
+        }
+
+        private sealed class RecordingProgress<T> : IProgress<T>
+        {
+            public List<T> Values { get; } = new List<T>();
+
+            public Action<T>? OnReport { get; set; }
+
+            public void Report(T value)
+            {
+                Values.Add(value);
+                OnReport?.Invoke(value);
+            }
         }
     }
 }
