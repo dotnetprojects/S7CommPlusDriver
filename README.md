@@ -88,6 +88,25 @@ Windows runtime files include:
 - `libcrypto-3-x64.dll` / `libssl-3-x64.dll` for x64
 - `libcrypto-3-arm64.dll` / `libssl-3-arm64.dll` plus `vcruntime140.dll` for ARM64
 
+### Pinning the PLC certificate
+
+By default the managed TLS backend accepts any server certificate. To authenticate a PLC, obtain the SHA-256 fingerprint of its DER leaf certificate from a trusted source such as your TIA Portal project. For example, on .NET 6+ with a 64-digit hexadecimal fingerprint:
+
+```csharp
+await using var client = new S7CommPlusClient(new S7CommPlusClientOptions
+{
+    Address = "192.168.0.10",
+    SecurityMode = S7CommPlusSecurityMode.Tls,
+    TlsBackend = S7CommPlusTlsBackend.BouncyCastle,
+    ServerCertificateSha256Pin = Convert.FromHexString(verifiedFingerprintHex)
+});
+await client.ConnectAsync();
+```
+
+You can also supply `ServerCertificateValidator`, a synchronous callback receiving a copy of the leaf DER. If both checks are set, the pin must match first and the callback must return true. A mismatch, false result or exception ends the handshake with non-transient `S7Consts.errTlsServerCertificateRejected`. The plaintext InitSsl exchange precedes TLS. No session setup or password is sent on certificate rejection. Either check requires explicit `Tls` and BouncyCastle, so fallback modes and OpenSSL are rejected at construction.
+
+`client.ServerCertificate` returns a copy of the last attempt's leaf, including a rejected leaf, or null when unavailable. To inspect an unfamiliar certificate, set `ServerCertificateValidator = _ => false` and catch the rejection. Verify the fingerprint independently before trusting it. An unchecked connection can send credentials. When the PLC certificate is replaced, verify and configure the new pin.
+
 ## Installation
 
 Install the package from [NuGet](https://www.nuget.org/packages/DotNetProjects.S7CommPlusDriver):

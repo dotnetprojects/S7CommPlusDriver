@@ -176,6 +176,11 @@ namespace S7CommPlusDriver
 		// Startet OpenSSL und aktiviert ab jetzt TLS
 		public int SslActivate(S7CommPlusTlsBackend tlsBackend = S7CommPlusTlsBackend.OpenSsl)
 		{
+			return SslActivate(tlsBackend, null);
+		}
+
+		internal int SslActivate(S7CommPlusTlsBackend tlsBackend, S7CommPlusClientOptions options)
+		{
 			int ret;
 			LastErrorDetail = string.Empty;
 			try
@@ -183,7 +188,7 @@ namespace S7CommPlusDriver
 				m_TlsBackend = tlsBackend;
 				if (m_TlsBackend == S7CommPlusTlsBackend.BouncyCastle)
 				{
-					var bouncyCastleConnector = new BouncyCastleTlsConnector(this);
+					var bouncyCastleConnector = new BouncyCastleTlsConnector(this, options);
 					m_sslconn = bouncyCastleConnector;
 					m_SslActive = true;
 					bouncyCastleConnector.StartHandshake();
@@ -222,11 +227,12 @@ namespace S7CommPlusDriver
 			}
 			catch (Exception ex)
 			{
-				LastErrorDetail = CreateOpenSslActivationError(tlsBackend, ex);
+				bool rejected = m_sslconn is BouncyCastleTlsConnector connector && connector.CertificateRejected;
+				LastErrorDetail = rejected ? "TLS server certificate rejected." : CreateOpenSslActivationError(tlsBackend, ex);
 				m_SslActive = false;
 				m_sslconn?.Dispose();
 				m_sslconn = null;
-				return S7Consts.errOpenSSL;
+				return rejected ? S7Consts.errTlsServerCertificateRejected : S7Consts.errOpenSSL;
 			}
 			return 0;
 		}
@@ -941,6 +947,7 @@ namespace S7CommPlusDriver
 				case S7Consts.errCliFunctionNotImplemented: return "CLI : Function not implemented";
 				case S7Consts.errCliFirmwareNotSupported: return "CLI : Firmware not supported";
 				case S7Consts.errCliDeviceNotSupported: return "CLI : Device type not supported";
+				case S7Consts.errTlsServerCertificateRejected: return "TLS : Server certificate rejected";
 				case S7Consts.errOpenSSL: return "OPENSSL : OpenSSL error";
 				case S7Consts.errInitSslResponse: return "S7COMMP : Init SSL response error";
 				case S7Consts.errS7CommPlusLegacyAuthentication: return "S7COMMP : Legacy challenge authentication failed";
