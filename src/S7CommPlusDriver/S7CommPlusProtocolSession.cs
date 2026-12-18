@@ -1177,7 +1177,7 @@ namespace S7CommPlusDriver
                 case S7CommPlusSecurityMode.Tls:
                     result = ConnectTls(options.Address, options.Password, options.Username, options.ConnectTimeoutMilliseconds,
                         options.Port, options.LocalTsap, options.RemoteTsapBytes, options.TlsBackend,
-                        options.SecurityMode == S7CommPlusSecurityMode.Auto ? options : null);
+                        options);
                     break;
                 case S7CommPlusSecurityMode.LegacyChallenge:
                     result = ConnectLegacyChallenge(options);
@@ -1260,7 +1260,7 @@ namespace S7CommPlusDriver
 
         private int ConnectTls(string address, string password = "", string username = "", int timeoutMs = 5000,
             int port = 102, ushort localTsap = 0x0600, byte[] remoteTsap = null,
-            S7CommPlusTlsBackend tlsBackend = S7CommPlusTlsBackend.OpenSsl, S7CommPlusClientOptions autoOptions = null)
+            S7CommPlusTlsBackend tlsBackend = S7CommPlusTlsBackend.OpenSsl, S7CommPlusClientOptions options = null)
         {
             if (timeoutMs > 0) {
                 m_ReadTimeout = timeoutMs;
@@ -1282,12 +1282,12 @@ namespace S7CommPlusDriver
                 return res;
             }
 
-            if (rejected && autoOptions != null)
+            if (rejected && options?.SecurityMode == S7CommPlusSecurityMode.Auto)
             {
-                res = ConnectAfterPlaintextProbe(autoOptions, Elapsed, requireKnownFirmware: true);
+                res = ConnectAfterPlaintextProbe(options, Elapsed, requireKnownFirmware: true);
                 if (res == 0)
                 {
-                    autoOptions.NegotiatedSecurityMode = S7CommPlusSecurityMode.Plaintext;
+                    options.NegotiatedSecurityMode = S7CommPlusSecurityMode.Plaintext;
                 }
                 return res;
             }
@@ -1303,7 +1303,7 @@ namespace S7CommPlusDriver
 
             #region Step 2: Activate TLS. Everything from here onwards is TLS encrypted.
 
-            res = m_client.SslActivate(tlsBackend);
+            res = m_client.SslActivate(tlsBackend, options);
             if (res != 0)
             {
                 m_LastErrorDetail = m_client.LastErrorDetail;
