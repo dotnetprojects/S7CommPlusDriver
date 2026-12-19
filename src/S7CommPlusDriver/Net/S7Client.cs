@@ -182,13 +182,15 @@ namespace S7CommPlusDriver
 		internal int SslActivate(S7CommPlusTlsBackend tlsBackend, S7CommPlusClientOptions options)
 		{
 			int ret;
+			// The receive thread may clear m_sslconn as soon as the peer closes after a fatal alert.
+			BouncyCastleTlsConnector bouncyCastleConnector = null;
 			LastErrorDetail = string.Empty;
 			try
 			{
 				m_TlsBackend = tlsBackend;
 				if (m_TlsBackend == S7CommPlusTlsBackend.BouncyCastle)
 				{
-					var bouncyCastleConnector = new BouncyCastleTlsConnector(this, options);
+					bouncyCastleConnector = new BouncyCastleTlsConnector(this, options);
 					m_sslconn = bouncyCastleConnector;
 					m_SslActive = true;
 					bouncyCastleConnector.StartHandshake();
@@ -227,11 +229,10 @@ namespace S7CommPlusDriver
 			}
 			catch (Exception ex)
 			{
-				bool rejected = m_sslconn is BouncyCastleTlsConnector connector && connector.CertificateRejected;
+				bool rejected = bouncyCastleConnector?.IsCertificateRejection(ex) == true;
 				LastErrorDetail = rejected ? "TLS server certificate rejected." : CreateOpenSslActivationError(tlsBackend, ex);
 				m_SslActive = false;
-				m_sslconn?.Dispose();
-				m_sslconn = null;
+				Interlocked.Exchange(ref m_sslconn, null)?.Dispose();
 				return rejected ? S7Consts.errTlsServerCertificateRejected : S7Consts.errOpenSSL;
 			}
 			return 0;

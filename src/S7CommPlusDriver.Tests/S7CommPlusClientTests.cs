@@ -1677,6 +1677,51 @@ namespace S7CommPlusDriver.Tests
         }
 
         [Fact]
+        public async Task LateCertificateFromTimedOutAttemptCannotReplaceNewerLeaf()
+        {
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var published = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var first = new FakeS7CommPlusSession
+            {
+                ConnectHandler = attempt =>
+                {
+                    release.Task.GetAwaiter().GetResult();
+                    attempt.ObservedServerCertificate = new byte[] { 1 };
+                    published.SetResult(true);
+                    return 0;
+                }
+            };
+            var second = new FakeS7CommPlusSession
+            {
+                ConnectHandler = attempt =>
+                {
+                    attempt.ObservedServerCertificate = new byte[] { 2 };
+                    return 0;
+                }
+            };
+            var sessions = new Queue<IS7CommPlusSession>(new[] { first, second });
+            await using var client = new S7CommPlusClient(new S7CommPlusClientOptions
+            {
+                Address = "127.0.0.1",
+                SecurityMode = S7CommPlusSecurityMode.Tls,
+                ConnectTimeout = TimeSpan.FromMilliseconds(500)
+            }, () => sessions.Dequeue());
+
+            try
+            {
+                await Assert.ThrowsAsync<S7CommPlusTimeoutException>(() => client.ConnectAsync());
+                Assert.Null(client.ServerCertificate);
+                await client.ConnectAsync();
+            }
+            finally
+            {
+                release.SetResult(true);
+            }
+            await RuntimeCompatibility.WaitAsync(published.Task, TimeSpan.FromSeconds(5));
+            Assert.Equal(new byte[] { 2 }, client.ServerCertificate);
+        }
+
+        [Fact]
         public async Task ServerCertificateIsScopedToEachConnectAttempt()
         {
             var fake = new FakeS7CommPlusSession();

@@ -23,7 +23,7 @@ namespace S7CommPlusDriver.Tls
         private volatile bool _disposed;
         private bool _handshakeStarted;
 
-        public bool CertificateRejected => _tlsClient.Authentication.Rejected;
+        public bool IsCertificateRejection(Exception error) => _tlsClient.Authentication.IsRejection(error);
 
         public BouncyCastleTlsConnector(IS7TlsConnectorCallback dataSink, S7CommPlusClientOptions options = null)
         {
@@ -210,6 +210,7 @@ namespace S7CommPlusDriver.Tls
 
             public override void NotifyHandshakeComplete()
             {
+                Authentication.EnsureChecked();
                 base.NotifyHandshakeComplete();
 
                 // Bouncy Castle clears the TLS exporter master secret as soon as this callback returns.
@@ -221,39 +222,70 @@ namespace S7CommPlusDriver.Tls
             }
         }
 
-        private sealed class ServerAuthentication : TlsAuthentication
+        internal sealed class ServerAuthentication : TlsAuthentication
         {
             private readonly S7CommPlusClientOptions _options;
+            private readonly byte[] _pin;
+            private readonly Func<byte[], bool> _validator;
+            private bool _rejected;
+            private bool _checksPassed;
+            private bool Required => _pin != null || _validator != null;
 
             public ServerAuthentication(S7CommPlusClientOptions options)
             {
                 _options = options;
+                _pin = options?.ServerCertificateSha256Pin;
+                _validator = options?.ServerCertificateValidator;
             }
 
-            public bool Rejected { get; private set; }
+            public void EnsureChecked()
+            {
+                // Never start application traffic if a future handshake skips the certificate callback.
+                if (Required && !_checksPassed)
+                    Reject();
+            }
+
+            public bool IsRejection(Exception error)
+            {
+                // Local CertificateVerify or Finished failure. Peer alerts use TlsFatalAlertReceived.
+                return _rejected || (_checksPassed && error is TlsFatalAlert alert
+                    && alert.AlertDescription == AlertDescription.decrypt_error);
+            }
 
             public void NotifyServerCertificate(TlsServerCertificate serverCertificate)
             {
                 if (_options == null)
                     return;
 
-                var leaf = serverCertificate.Certificate.GetCertificateAt(0).GetEncoded();
+                byte[] leaf;
+                try
+                {
+                    leaf = serverCertificate?.Certificate?.GetCertificateAt(0)?.GetEncoded();
+                }
+                catch (Exception)
+                {
+                    // Observation alone must not make an otherwise valid handshake fail.
+                    leaf = null;
+                }
                 _options.ObservedServerCertificate = leaf;
-                var pin = _options.ServerCertificateSha256Pin;
-                if (pin != null)
+                if (!Required)
+                    return;
+                if (leaf == null || leaf.Length == 0)
+                    Reject();
+
+                if (_pin != null)
                 {
                     using var sha = System.Security.Cryptography.SHA256.Create();
-                    if (!Org.BouncyCastle.Utilities.Arrays.FixedTimeEquals(pin, sha.ComputeHash(leaf)))
+                    if (!Org.BouncyCastle.Utilities.Arrays.FixedTimeEquals(_pin, sha.ComputeHash(leaf)))
                         Reject();
                 }
 
-                var validator = _options.ServerCertificateValidator;
-                if (validator != null)
+                if (_validator != null)
                 {
                     bool accepted;
                     try
                     {
-                        accepted = validator((byte[])leaf.Clone());
+                        accepted = _validator((byte[])leaf.Clone());
                     }
                     catch (Exception)
                     {
@@ -263,11 +295,12 @@ namespace S7CommPlusDriver.Tls
                     if (!accepted)
                         Reject();
                 }
+                _checksPassed = true;
             }
 
             private void Reject()
             {
-                Rejected = true;
+                _rejected = true;
                 throw new TlsFatalAlert(AlertDescription.bad_certificate);
             }
 

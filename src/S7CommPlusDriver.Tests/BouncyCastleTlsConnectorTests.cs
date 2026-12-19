@@ -113,15 +113,84 @@ namespace S7CommPlusDriver.Tests
             }
         }
 
+        private sealed class TestCertificate : TlsServerCertificate
+        {
+            public TlsCertificate? Chain { get; set; }
+            public TlsCertificate Certificate => Chain ?? throw new IOException("unavailable");
+            public CertificateStatus CertificateStatus => null!;
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void RequiredChecksRejectMissingCallbackAndUnreadableLeaf(bool pin)
+        {
+            var options = new S7CommPlusClientOptions { SecurityMode = S7CommPlusSecurityMode.Tls };
+            if (pin)
+                options.ServerCertificateSha256Pin = new byte[32];
+            else
+                options.ServerCertificateValidator = _ => true;
+
+            var skipped = new BouncyCastleTlsConnector.ServerAuthentication(options);
+            var missing = Assert.Throws<TlsFatalAlert>(skipped.EnsureChecked);
+            Assert.True(skipped.IsRejection(missing));
+
+            var unreadable = new BouncyCastleTlsConnector.ServerAuthentication(options);
+            var failure = Assert.Throws<TlsFatalAlert>(() => unreadable.NotifyServerCertificate(new TestCertificate()));
+            Assert.True(unreadable.IsRejection(failure));
+            Assert.Null(options.ObservedServerCertificate);
+        }
+
+        [Fact]
+        public void OnlyLocalDecryptErrorsAfterSuccessfulChecksAreReclassified()
+        {
+            var auth = new BouncyCastleTlsConnector.ServerAuthentication(new S7CommPlusClientOptions
+            {
+                SecurityMode = S7CommPlusSecurityMode.Tls,
+                ServerCertificateValidator = _ => true
+            });
+            var local = new TlsFatalAlert(AlertDescription.decrypt_error);
+            Assert.False(auth.IsRejection(local));
+            var server = new ExporterTlsServer();
+            var leaf = new BcTlsCrypto(new SecureRandom()).CreateCertificate(server.Leaf);
+            auth.NotifyServerCertificate(new TestCertificate
+            {
+                Chain = new TlsCertificate(TlsUtilities.EmptyBytes, new[] { new CertificateEntry(leaf, null) })
+            });
+            auth.EnsureChecked();
+            Assert.True(auth.IsRejection(local));
+            Assert.False(auth.IsRejection(new TlsFatalAlertReceived(AlertDescription.decrypt_error)));
+            Assert.False(auth.IsRejection(new TlsFatalAlert(AlertDescription.decode_error)));
+            Assert.False(auth.IsRejection(new EndOfStreamException()));
+        }
+
+        [Fact]
+        public void ObservationAloneDoesNotRequireACertificateOrReclassifyTlsFailures()
+        {
+            var options = new S7CommPlusClientOptions();
+            var auth = new BouncyCastleTlsConnector.ServerAuthentication(options);
+            auth.EnsureChecked();
+            auth.NotifyServerCertificate(new TestCertificate());
+            auth.EnsureChecked();
+            Assert.Null(options.ObservedServerCertificate);
+            Assert.False(auth.IsRejection(new TlsFatalAlert(AlertDescription.decrypt_error)));
+        }
+
         [Theory]
         [InlineData("wrong pin")]
+        [InlineData("last byte")]
+        [InlineData("issuer pin")]
+        [InlineData("wrong signing key")]
         [InlineData("validator veto")]
         [InlineData("validator throws")]
         public async Task CertificateRejectionStopsBeforeSessionSetup(string reason)
         {
-            var server = new ExporterTlsServer();
+            var server = new ExporterTlsServer(reason == "issuer pin", reason == "wrong signing key");
             using var sha = System.Security.Cryptography.SHA256.Create();
-            var pin = sha.ComputeHash(server.Leaf);
+            var pin = sha.ComputeHash(server.Issuer ?? server.Leaf);
+            if (reason == "last byte")
+                pin[31] ^= 1;
+            bool pinMismatch = reason is "wrong pin" or "last byte" or "issuer pin";
             if (reason == "wrong pin")
                 pin[0] ^= 1;
 
@@ -143,7 +212,7 @@ namespace S7CommPlusDriver.Tests
                         der[0] ^= 1;
                         if (reason == "validator throws")
                             throw new InvalidOperationException("private callback details");
-                        return reason == "wrong pin";
+                        return reason != "validator veto";
                     }
                 });
 
@@ -172,7 +241,8 @@ namespace S7CommPlusDriver.Tests
                             }
                         }
                     });
-                    Assert.Equal(AlertDescription.bad_certificate, alert.AlertDescription);
+                    Assert.Equal(reason == "wrong signing key" ? AlertDescription.decrypt_error : AlertDescription.bad_certificate,
+                        alert.AlertDescription);
                     Assert.False(protocol.IsConnected);
                 });
 
@@ -182,7 +252,7 @@ namespace S7CommPlusDriver.Tests
                 Assert.False(error.IsTransient);
                 Assert.Equal(S7CommPlusConnectionState.Faulted, client.State);
                 Assert.DoesNotContain("private callback details", error.Message);
-                Assert.Equal(reason != "wrong pin", called);
+                Assert.Equal(!pinMismatch, called);
                 Assert.False(listener.Pending());
                 Assert.Equal(server.Leaf, client.ServerCertificate);
                 client.ServerCertificate![0] ^= 1;
@@ -207,15 +277,20 @@ namespace S7CommPlusDriver.Tests
             private readonly byte[] _certificate;
             public byte[] Leaf => (byte[])_certificate.Clone();
 
-            public ExporterTlsServer()
+            public byte[]? Issuer { get; }
+
+            public ExporterTlsServer(bool includeIssuer = false, bool wrongSigningKey = false)
                 : base(new BcTlsCrypto(new SecureRandom()))
             {
                 var keyPairGenerator = new RsaKeyPairGenerator();
                 keyPairGenerator.Init(new KeyGenerationParameters(Crypto.SecureRandom, 2048));
                 var keyPair = keyPairGenerator.GenerateKeyPair();
 
-                _privateKey = keyPair.Private;
-                _certificate = CreateCertificate(keyPair);
+                _privateKey = wrongSigningKey ? keyPairGenerator.GenerateKeyPair().Private : keyPair.Private;
+                var issuer = includeIssuer ? keyPairGenerator.GenerateKeyPair() : null;
+                if (issuer != null)
+                    Issuer = CreateCertificate(issuer);
+                _certificate = CreateCertificate(keyPair, issuer);
             }
 
             public byte[] OmsExporterSecret { get; private set; } = Array.Empty<byte>();
@@ -232,9 +307,11 @@ namespace S7CommPlusDriver.Tests
             public override TlsCredentials GetCredentials()
             {
                 var tlsCertificate = m_context.Crypto.CreateCertificate(_certificate);
-                var certificate = new TlsCertificate(
-                    TlsUtilities.EmptyBytes,
-                    new[] { new CertificateEntry(tlsCertificate, null) });
+                var leaf = new CertificateEntry(tlsCertificate, null);
+                var entries = Issuer == null
+                    ? new[] { leaf }
+                    : new[] { leaf, new CertificateEntry(m_context.Crypto.CreateCertificate(Issuer), null) };
+                var certificate = new TlsCertificate(TlsUtilities.EmptyBytes, entries);
                 var signatureAlgorithm = TlsUtilities.ChooseSignatureAndHashAlgorithm(
                     m_context,
                     m_context.SecurityParameters.ClientSigAlgs,
@@ -262,19 +339,19 @@ namespace S7CommPlusDriver.Tests
                 return TlsProtocolVersion.TLSv13.Only();
             }
 
-            private static byte[] CreateCertificate(AsymmetricCipherKeyPair keyPair)
+            private static byte[] CreateCertificate(AsymmetricCipherKeyPair keyPair, AsymmetricCipherKeyPair? issuer = null)
             {
                 var certificateGenerator = new X509V3CertificateGenerator();
                 var name = new X509Name("CN=S7CommPlusDriver Test");
                 certificateGenerator.SetSerialNumber(BigInteger.One);
                 certificateGenerator.SetIssuerDN(name);
-                certificateGenerator.SetSubjectDN(name);
+                certificateGenerator.SetSubjectDN(issuer == null ? name : new X509Name("CN=PLC Leaf"));
                 certificateGenerator.SetNotBefore(DateTime.UtcNow.AddMinutes(-1));
                 certificateGenerator.SetNotAfter(DateTime.UtcNow.AddMinutes(5));
                 certificateGenerator.SetPublicKey(keyPair.Public);
 
                 return certificateGenerator
-                    .Generate(new Asn1SignatureFactory("SHA256WITHRSA", keyPair.Private))
+                    .Generate(new Asn1SignatureFactory("SHA256WITHRSA", (issuer ?? keyPair).Private))
                     .GetEncoded();
             }
         }
