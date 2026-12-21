@@ -1641,6 +1641,114 @@ namespace S7CommPlusDriver.Tests
             Assert.Equal("LegacySessionKeyRefreshInterval", ex.ParamName);
         }
 
+        [Theory]
+        [InlineData(S7CommPlusSecurityMode.Auto, S7CommPlusTlsBackend.BouncyCastle)]
+        [InlineData(S7CommPlusSecurityMode.LegacyChallenge, S7CommPlusTlsBackend.BouncyCastle)]
+        [InlineData(S7CommPlusSecurityMode.Plaintext, S7CommPlusTlsBackend.BouncyCastle)]
+        [InlineData(S7CommPlusSecurityMode.Tls, S7CommPlusTlsBackend.OpenSsl)]
+        public void CertificateChecksRequireExplicitManagedTls(S7CommPlusSecurityMode mode, S7CommPlusTlsBackend backend)
+        {
+            var options = new S7CommPlusClientOptions
+            {
+                Address = "127.0.0.1",
+                SecurityMode = mode,
+                TlsBackend = backend,
+                ServerCertificateSha256Pin = new byte[32]
+            };
+            Assert.Throws<ArgumentException>(() => new S7CommPlusClient(options));
+            options.ServerCertificateSha256Pin = null;
+            options.ServerCertificateValidator = _ => true;
+            Assert.Throws<ArgumentException>(() => new S7CommPlusClient(options));
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(31)]
+        [InlineData(33)]
+        public void CertificatePinMustBeSha256(int length)
+        {
+            var options = new S7CommPlusClientOptions
+            {
+                Address = "127.0.0.1",
+                SecurityMode = S7CommPlusSecurityMode.Tls,
+                ServerCertificateSha256Pin = new byte[length]
+            };
+            Assert.Throws<ArgumentException>("ServerCertificateSha256Pin", () => new S7CommPlusClient(options));
+        }
+
+        [Fact]
+        public async Task LateCertificateFromTimedOutAttemptCannotReplaceNewerLeaf()
+        {
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var published = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var first = new FakeS7CommPlusSession
+            {
+                ConnectHandler = attempt =>
+                {
+                    release.Task.GetAwaiter().GetResult();
+                    attempt.ObservedServerCertificate = new byte[] { 1 };
+                    published.SetResult(true);
+                    return 0;
+                }
+            };
+            var second = new FakeS7CommPlusSession
+            {
+                ConnectHandler = attempt =>
+                {
+                    attempt.ObservedServerCertificate = new byte[] { 2 };
+                    return 0;
+                }
+            };
+            var sessions = new Queue<IS7CommPlusSession>(new[] { first, second });
+            await using var client = new S7CommPlusClient(new S7CommPlusClientOptions
+            {
+                Address = "127.0.0.1",
+                SecurityMode = S7CommPlusSecurityMode.Tls,
+                ConnectTimeout = TimeSpan.FromMilliseconds(500)
+            }, () => sessions.Dequeue());
+
+            try
+            {
+                await Assert.ThrowsAsync<S7CommPlusTimeoutException>(() => client.ConnectAsync());
+                Assert.Null(client.ServerCertificate);
+                await client.ConnectAsync();
+            }
+            finally
+            {
+                release.SetResult(true);
+            }
+            await RuntimeCompatibility.WaitAsync(published.Task, TimeSpan.FromSeconds(5));
+            Assert.Equal(new byte[] { 2 }, client.ServerCertificate);
+        }
+
+        [Fact]
+        public async Task ServerCertificateIsScopedToEachConnectAttempt()
+        {
+            var fake = new FakeS7CommPlusSession();
+            var options = new S7CommPlusClientOptions
+            {
+                Address = "127.0.0.1",
+                SecurityMode = S7CommPlusSecurityMode.Tls,
+                ServerCertificateValidator = der => der[0] == 2
+            };
+            await using var client = new S7CommPlusClient(options, () => fake);
+            Assert.Null(client.ServerCertificate);
+            fake.ConnectHandler = attempt =>
+            {
+                var der = new[] { (byte)fake.ConnectCount };
+                attempt.ObservedServerCertificate = der;
+                return attempt.ServerCertificateValidator!(der) ? 0 : S7Consts.errTlsServerCertificateRejected;
+            };
+            await Assert.ThrowsAsync<S7CommPlusConnectionException>(() => client.ConnectAsync());
+            Assert.Equal(new byte[] { 1 }, client.ServerCertificate);
+            await client.ConnectAsync();
+            Assert.Equal(new byte[] { 2 }, client.ServerCertificate);
+            await client.DisconnectAsync();
+            fake.ConnectHandler = _ => S7Consts.errTCPConnectionFailed;
+            await Assert.ThrowsAsync<S7CommPlusConnectionException>(() => client.ConnectAsync());
+            Assert.Null(client.ServerCertificate);
+        }
+
         [Fact]
         public async Task ConnectErrorIncludesSessionErrorDetail()
         {

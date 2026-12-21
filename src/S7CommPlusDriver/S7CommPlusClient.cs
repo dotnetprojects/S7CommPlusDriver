@@ -53,6 +53,14 @@ namespace S7CommPlusDriver
         public bool IsConnected => _session?.IsConnected == true && _state == S7CommPlusConnectionState.Connected;
         public S7CommPlusClientOptions Options => _options.Clone();
 
+        private volatile byte[] _serverCertificate;
+
+        /// <summary>
+        /// A copy of the DER leaf presented by BouncyCastle during the last connection attempt,
+        /// including a rejected certificate, or null if unavailable. This does not imply trust.
+        /// </summary>
+        public byte[] ServerCertificate => (byte[])_serverCertificate?.Clone();
+
         /// <summary>
         /// Gets the most recent trace operation diagnostic produced by the active protocol session.
         /// </summary>
@@ -2046,18 +2054,26 @@ namespace S7CommPlusDriver
                 return;
             }
 
+            // A timed-out worker may outlive this attempt. Keep its observations isolated.
+            _serverCertificate = null;
+            var attempt = _options.Clone();
             SetState(connectingState);
-            _session = _sessionFactory();
+            var session = _session = _sessionFactory();
             _options.Logger.LogInformation("Connecting to PLC {Endpoint}.", Endpoint);
 
             var connectOperationTimeout = _options.SecurityMode == S7CommPlusSecurityMode.Auto
                 ? TimeSpan.FromTicks(_options.ConnectTimeout.Ticks * 2)
                 : _options.ConnectTimeout;
-            var error = await RunWithTimeoutAsync("Connect", () => _session.Connect(_options), connectOperationTimeout, cancellationToken).ConfigureAwait(false);
+            var error = await RunWithTimeoutAsync("Connect", () => session.Connect(attempt), connectOperationTimeout, cancellationToken).ConfigureAwait(false);
+            _serverCertificate = attempt.ObservedServerCertificate;
+            _options.NegotiatedSecurityMode = attempt.NegotiatedSecurityMode;
+            _options.LegacyPublicKeyFingerprintOverride = attempt.LegacyPublicKeyFingerprintOverride;
             if (error != 0)
             {
                 var exception = CreateException("Connect", error);
                 _session = null;
+                if (error == S7Consts.errTlsServerCertificateRejected)
+                    SetState(S7CommPlusConnectionState.Faulted, exception);
                 throw exception;
             }
 
@@ -2321,6 +2337,10 @@ namespace S7CommPlusDriver
                 catch (OperationCanceledException) when (subscription.IsStopRequested)
                 {
                     break;
+                }
+                catch (S7CommPlusException ex) when (ex.ErrorCode == S7Consts.errTlsServerCertificateRejected)
+                {
+                    throw;
                 }
                 catch (Exception ex)
                 {

@@ -23,12 +23,14 @@ namespace S7CommPlusDriver.Tls
         private volatile bool _disposed;
         private bool _handshakeStarted;
 
-        public BouncyCastleTlsConnector(IS7TlsConnectorCallback dataSink)
+        public bool IsCertificateRejection(Exception error) => _tlsClient.Authentication.IsRejection(error);
+
+        public BouncyCastleTlsConnector(IS7TlsConnectorCallback dataSink, S7CommPlusClientOptions options = null)
         {
             _dataSink = dataSink ?? throw new ArgumentNullException(nameof(dataSink));
             _recordStream = new BlockingTlsRecordStream(_dataSink);
             _protocol = new TlsClientProtocol(_recordStream);
-            _tlsClient = new PlcTlsClient();
+            _tlsClient = new PlcTlsClient(options);
 
             _readerThread = new Thread(ReadDecryptedData)
             {
@@ -152,9 +154,12 @@ namespace S7CommPlusDriver.Tls
         {
             private byte[] _omsExporterSecret;
 
-            public PlcTlsClient()
+            public ServerAuthentication Authentication { get; }
+
+            public PlcTlsClient(S7CommPlusClientOptions options)
                 : base(new BcTlsCrypto(new SecureRandom()))
             {
+                Authentication = new ServerAuthentication(options);
             }
 
             public TlsClientContext Context { get; private set; }
@@ -200,11 +205,12 @@ namespace S7CommPlusDriver.Tls
 
             public override TlsAuthentication GetAuthentication()
             {
-                return new AcceptAnyServerCertificateAuthentication();
+                return Authentication;
             }
 
             public override void NotifyHandshakeComplete()
             {
+                Authentication.EnsureChecked();
                 base.NotifyHandshakeComplete();
 
                 // Bouncy Castle clears the TLS exporter master secret as soon as this callback returns.
@@ -216,10 +222,86 @@ namespace S7CommPlusDriver.Tls
             }
         }
 
-        private sealed class AcceptAnyServerCertificateAuthentication : TlsAuthentication
+        internal sealed class ServerAuthentication : TlsAuthentication
         {
+            private readonly S7CommPlusClientOptions _options;
+            private readonly byte[] _pin;
+            private readonly Func<byte[], bool> _validator;
+            private bool _rejected;
+            private bool _checksPassed;
+            private bool Required => _pin != null || _validator != null;
+
+            public ServerAuthentication(S7CommPlusClientOptions options)
+            {
+                _options = options;
+                _pin = options?.ServerCertificateSha256Pin;
+                _validator = options?.ServerCertificateValidator;
+            }
+
+            public void EnsureChecked()
+            {
+                // Never start application traffic if a future handshake skips the certificate callback.
+                if (Required && !_checksPassed)
+                    Reject();
+            }
+
+            public bool IsRejection(Exception error)
+            {
+                // Local CertificateVerify or Finished failure. Peer alerts use TlsFatalAlertReceived.
+                return _rejected || (_checksPassed && error is TlsFatalAlert alert
+                    && alert.AlertDescription == AlertDescription.decrypt_error);
+            }
+
             public void NotifyServerCertificate(TlsServerCertificate serverCertificate)
             {
+                if (_options == null)
+                    return;
+
+                byte[] leaf;
+                try
+                {
+                    leaf = serverCertificate?.Certificate?.GetCertificateAt(0)?.GetEncoded();
+                }
+                catch (Exception)
+                {
+                    // Observation alone must not make an otherwise valid handshake fail.
+                    leaf = null;
+                }
+                _options.ObservedServerCertificate = leaf;
+                if (!Required)
+                    return;
+                if (leaf == null || leaf.Length == 0)
+                    Reject();
+
+                if (_pin != null)
+                {
+                    using var sha = System.Security.Cryptography.SHA256.Create();
+                    if (!Org.BouncyCastle.Utilities.Arrays.FixedTimeEquals(_pin, sha.ComputeHash(leaf)))
+                        Reject();
+                }
+
+                if (_validator != null)
+                {
+                    bool accepted;
+                    try
+                    {
+                        accepted = _validator((byte[])leaf.Clone());
+                    }
+                    catch (Exception)
+                    {
+                        // Never expose arbitrary callback messages through transport diagnostics.
+                        accepted = false;
+                    }
+                    if (!accepted)
+                        Reject();
+                }
+                _checksPassed = true;
+            }
+
+            private void Reject()
+            {
+                _rejected = true;
+                throw new TlsFatalAlert(AlertDescription.bad_certificate);
             }
 
             public TlsCredentials GetClientCredentials(CertificateRequest certificateRequest)

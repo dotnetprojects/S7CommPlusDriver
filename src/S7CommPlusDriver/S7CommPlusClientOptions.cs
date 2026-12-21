@@ -60,6 +60,23 @@ namespace S7CommPlusDriver
         public S7CommPlusSecurityMode SecurityMode { get; set; } = S7CommPlusSecurityMode.Tls;
 #endif
         public S7CommPlusTlsBackend TlsBackend { get; set; } = S7CommPlusTlsBackend.BouncyCastle;
+        private byte[] _serverCertificateSha256Pin;
+
+        /// <summary>Optional 32-byte SHA-256 digest of the DER leaf certificate. Requires TLS with BouncyCastle.</summary>
+        public byte[] ServerCertificateSha256Pin
+        {
+            get => (byte[])_serverCertificateSha256Pin?.Clone();
+            set => _serverCertificateSha256Pin = (byte[])value?.Clone();
+        }
+
+        /// <summary>
+        /// Optional synchronous check of a copy of the DER leaf after any configured pin matches.
+        /// Returning false or throwing rejects the handshake. Requires TLS with BouncyCastle.
+        /// </summary>
+        public Func<byte[], bool> ServerCertificateValidator { get; set; }
+
+        internal byte[] ObservedServerCertificate { get; set; }
+
         public S7CommPlusSecurityMode? NegotiatedSecurityMode { get; internal set; }
         /// <summary>
         /// Gets or sets the optional 16-character Siemens public-key identifier used when a legacy PLC reports
@@ -153,6 +170,15 @@ namespace S7CommPlusDriver
             if (!Enum.IsDefined(typeof(S7CommPlusSecurityMode), SecurityMode))
             {
                 throw new ArgumentOutOfRangeException(nameof(SecurityMode), "Security mode is not supported.");
+            }
+            if (_serverCertificateSha256Pin != null && _serverCertificateSha256Pin.Length != 32)
+            {
+                throw new ArgumentException("Expected a 32-byte SHA-256 digest.", nameof(ServerCertificateSha256Pin));
+            }
+            if ((_serverCertificateSha256Pin != null || ServerCertificateValidator != null)
+                && (SecurityMode != S7CommPlusSecurityMode.Tls || TlsBackend != S7CommPlusTlsBackend.BouncyCastle))
+            {
+                throw new ArgumentException("Server certificate checks require explicit TLS with the BouncyCastle backend.");
             }
             if (!Enum.IsDefined(typeof(S7CommPlusTlsBackend), TlsBackend))
             {

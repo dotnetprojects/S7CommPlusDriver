@@ -175,7 +175,7 @@ namespace S7CommPlusDriver.Tests
             Assert.Equal(7, ReadTpkt(connection).Length); // Empty DT acknowledgement.
         }
 
-        private static void SendResponse(NetworkStream connection, byte[] request, byte[] response)
+        internal static void SendResponse(NetworkStream connection, byte[] request, byte[] response)
         {
             // The request has ten framing bytes beyond the leading version byte in the response.
             response[8] = request[18];
@@ -203,7 +203,7 @@ namespace S7CommPlusDriver.Tests
             }
         }
 
-        private static NetworkStream AcceptCotpConnection(TcpListener listener)
+        internal static NetworkStream AcceptCotpConnection(TcpListener listener)
         {
             var stream = new NetworkStream(listener.AcceptSocket(), ownsSocket: true)
             {
@@ -223,7 +223,7 @@ namespace S7CommPlusDriver.Tests
             }
         }
 
-        private static byte[] ReadTpkt(Stream stream)
+        internal static byte[] ReadTpkt(Stream stream)
         {
             var header = new byte[4];
             ReadFully(stream, header, 0);
