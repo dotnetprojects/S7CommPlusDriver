@@ -4,6 +4,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using S7CommPlusDriver.Alarming;
 using Xunit;
 
@@ -11,6 +12,73 @@ namespace S7CommPlusDriver.Tests
 {
     public sealed class AlarmClassTests
     {
+        [Fact]
+        public async Task MissingAlarmIdDoesNotInterruptCurrentOrLaterNotifications()
+        {
+            var incomplete = new PObject();
+            incomplete.AddAttribute(Ids.ObjectVariableTypeName, new ValueWString("Unknown"));
+            incomplete.AddAttribute(Ids.DAI_AllStatesInfo, new ValueUSInt(0x87));
+            var unsupported = AlarmObject(37);
+            unsupported.Attributes.Remove(Ids.DAI_Coming);
+            var logger = new WarningLogger();
+            var waits = 0;
+            var fake = new FakeS7CommPlusSession
+            {
+                WaitForAlarmSubscriptionHandler = (_, _) =>
+                {
+                    if (++waits > 2)
+                    {
+                        Thread.Sleep(2);
+                        return (S7Consts.errCliJobTimeout, new List<Notification>());
+                    }
+                    return (0, new List<Notification>
+                    {
+                        new Notification(2)
+                        {
+                            NotificationSequenceNumber = (uint)waits,
+                            P2ReturnValue = (byte)S7CommPlusNotificationReturnCode.AlarmObject,
+                            P2Objects = waits == 1
+                                ? new List<PObject> { AlarmObject(33), incomplete, unsupported, AlarmObject(34) }
+                                : new List<PObject> { AlarmObject(37) }
+                        }
+                    });
+                }
+            };
+            await using var client = new S7CommPlusClient(new S7CommPlusClientOptions
+            {
+                Address = "127.0.0.1", AutoReconnect = false, Logger = logger
+            }, () => fake);
+            await using var subscription = await client.SubscribeAlarmsAsync(1033);
+            var first = new TaskCompletionSource<S7CommPlusAlarmNotification>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var second = new TaskCompletionSource<S7CommPlusAlarmNotification>(TaskCreationOptions.RunContinuationsAsynchronously);
+            subscription.NotificationReceived += (_, e) =>
+                (e.Notification.SequenceNumber == 1 ? first : second).TrySetResult(e.Notification);
+
+            var mixed = await RuntimeCompatibility.WaitAsync(first.Task, TimeSpan.FromSeconds(3));
+            var next = await RuntimeCompatibility.WaitAsync(second.Task, TimeSpan.FromSeconds(3));
+            Assert.Collection(mixed.Alarms,
+                alarm => Assert.Equal(33, alarm.HmiInfo.AlarmClass),
+                alarm => Assert.Equal(34, alarm.HmiInfo.AlarmClass));
+            Assert.Equal(37, Assert.Single(next.Alarms).HmiInfo.AlarmClass);
+            Assert.True(client.IsConnected);
+            Assert.Equal(S7CommPlusSubscriptionState.Running, subscription.State);
+            Assert.Contains(logger.Warnings, message => message.Contains("attribute IDs") &&
+                message.Contains("2671") && !message.Contains("2670"));
+            Assert.Contains(logger.Warnings, message => message.Contains("attribute IDs") && message.Contains("2670"));
+        }
+
+        private sealed class WarningLogger : ILogger
+        {
+            public readonly List<string> Warnings = new List<string>();
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                if (IsEnabled(logLevel)) Warnings.Add(formatter(state, exception));
+            }
+        }
+
         [Fact]
         public async Task DisablingReplayPreservesInitialDeliveryAndStopsRetainingLiveAlarms()
         {

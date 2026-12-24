@@ -1281,7 +1281,8 @@ namespace S7CommPlusDriver
                     languageIdList,
                     effectiveAlarmTextLanguageId,
                     CreateTextListResolver(textLists),
-                    alarmClassNames);
+                    alarmClassNames,
+                    _options.Logger);
                 var languageIdsUint = languageIdList.Select(languageId => checked((uint)languageId)).ToArray();
                 uint subscriptionObjectId = 0;
                 var error = await RunOperationAttemptAsync(
