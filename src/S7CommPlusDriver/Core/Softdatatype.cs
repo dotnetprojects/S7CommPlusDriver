@@ -19,6 +19,13 @@ namespace S7CommPlusDriver
 {
     public static class Softdatatype
     {
+        /// <summary>
+        /// Whether rows (the innermost dimension) of a multidimensional array occupy a multiple of eight access IDs.
+        /// The PLC does this for both boolean types: BBOOL (optimized DB) and BOOL (non-optimized DB).
+        /// </summary>
+        internal static bool HasAlignedArrayRows(uint softdatatype) =>
+            softdatatype == S7COMMP_SOFTDATATYPE_BOOL || softdatatype == S7COMMP_SOFTDATATYPE_BBOOL;
+
         public const uint S7COMMP_SOFTDATATYPE_VOID = 0;
         public const uint S7COMMP_SOFTDATATYPE_BOOL = 1;
         public const uint S7COMMP_SOFTDATATYPE_BYTE = 2;

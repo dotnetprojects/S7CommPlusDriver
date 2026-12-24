@@ -110,6 +110,30 @@ namespace S7CommPlusDriver.Tests
             });
         }
 
+        [Theory]
+        [InlineData(Softdatatype.S7COMMP_SOFTDATATYPE_BOOL)]
+        [InlineData(Softdatatype.S7COMMP_SOFTDATATYPE_BBOOL)]
+        public void ExpandedMultidimensionalBooleanArrayAlignsEveryRow(uint softdatatype)
+        {
+            var browser = CreateBrowser(
+                expandPrimitiveArrayElements: true,
+                "Flags",
+                softdatatype,
+                new POffsetInfoType_ArrayMDim
+                {
+                    ArrayElementCount = 6,
+                    MdimArrayLowerBounds = new int[6],
+                    MdimArrayElementCount = new uint[] { 3, 2, 0, 0, 0, 0 },
+                });
+
+            var variables = browser.GetVarInfoList();
+
+            Assert.Equal("Data.Flags[1,0]", variables[3].Name);
+            Assert.Equal(
+                new[] { "8A0E0001.2A.0", "8A0E0001.2A.1", "8A0E0001.2A.2", "8A0E0001.2A.8", "8A0E0001.2A.9", "8A0E0001.2A.A" },
+                variables.Select(variable => variable.AccessSequence));
+        }
+
         [Fact]
         public void AggregateMultidimensionalArrayReportsSymbolOrderAndTotalCount()
         {

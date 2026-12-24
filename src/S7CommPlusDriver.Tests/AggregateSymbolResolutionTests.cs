@@ -37,15 +37,39 @@ namespace S7CommPlusDriver.Tests
             Assert.False(isAggregate);
         }
 
-        [Fact]
-        public void PackedBooleanArrayAccessIdsExcludeAlignmentGaps()
+        [Theory]
+        [InlineData(Softdatatype.S7COMMP_SOFTDATATYPE_BOOL)]
+        [InlineData(Softdatatype.S7COMMP_SOFTDATATYPE_BBOOL)]
+        public void BrowsedBooleanArrayElementsAreAlignedPerRow(uint softdatatype)
+        {
+            var variable = new VarInfo
+            {
+                Name = "DB.Flags",
+                AccessSequence = "8A0E0001.F",
+                Softdatatype = softdatatype,
+                ArrayElementCount = 6,
+                ArrayDimensions = new[] { new S7CommPlusArrayDimension(0, 2), new S7CommPlusArrayDimension(0, 3) },
+            };
+
+            var aggregate = S7CommPlusProtocolSession.CreateResolvedPlcTag(variable);
+            var resolved = S7CommPlusProtocolSession.TryCreateResolvedPrimitiveArrayElement(variable, "DB.Flags[1,1]", "1,1", out var element);
+
+            Assert.Equal(new uint[] { 0, 1, 2, 8, 9, 10 }, aggregate.AggregateElements.Select(item => item.Address.LID.Last()));
+            Assert.True(resolved);
+            Assert.Equal("8A0E0001.F.9", element.Address.GetAccessString());
+        }
+
+        [Theory]
+        [InlineData(Softdatatype.S7COMMP_SOFTDATATYPE_BOOL)]
+        [InlineData(Softdatatype.S7COMMP_SOFTDATATYPE_BBOOL)]
+        public void PackedBooleanArrayAccessIdsExcludeAlignmentGaps(uint softdatatype)
         {
             var variable = CreateVariable(new POffsetInfoType_ArrayMDim
             {
                 ArrayElementCount = 10,
                 MdimArrayElementCount = new uint[] { 5, 2, 0, 0, 0, 0 },
             });
-            variable.Softdatatype = Softdatatype.S7COMMP_SOFTDATATYPE_BBOOL;
+            variable.Softdatatype = softdatatype;
 
             var accessIds = S7CommPlusProtocolSession.GetAggregateArrayElementAccessIds(variable);
 

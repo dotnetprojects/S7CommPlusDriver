@@ -594,8 +594,8 @@ namespace S7CommPlusDriver
                                 subnode.Childs.Add(arraynode);
                             }
                             xx[0]++;
-                            // BBOOL-Arrays on overflow the ID of the lowest array index goes only up to 8.
-                            if (subnode.Softdatatype == Softdatatype.S7COMMP_SOFTDATATYPE_BBOOL && xx[0] >= MdimArrayElementCount[0])
+                            // Boolean arrays (BOOL and BBOOL): every row starts at an access ID that is a multiple of 8.
+                            if (Softdatatype.HasAlignedArrayRows(subnode.Softdatatype) && xx[0] >= MdimArrayElementCount[0])
                             {
                                 if (MdimArrayElementCount[0] % 8 != 0)
                                 {
