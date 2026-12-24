@@ -66,6 +66,12 @@ namespace S7CommPlusDriver
         private S7CommPlusCommunicationResourceSnapshot m_CommunicationResources = new S7CommPlusCommunicationResourceSnapshot();
         private string m_LastErrorDetail = string.Empty;
 
+        internal void InvalidateSymbolMetadata()
+        {
+            dbInfoList = null;
+            typeInfoList.Clear();
+        }
+
         private List<DatablockInfo> dbInfoList;
         private List<PObject> typeInfoList = new List<PObject>();
         #endregion
