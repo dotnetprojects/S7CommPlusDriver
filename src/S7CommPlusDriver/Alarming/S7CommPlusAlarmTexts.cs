@@ -39,6 +39,24 @@ namespace S7CommPlusDriver.Alarming
         public ushort UnknownValue1;
         public ushort UnknownValue2;
 
+        // Invariant ProDiag templates can reference language-specific text lists.
+        // Clone before expanding associated values, preserving explicit translations.
+        internal static void AddInvariantTranslations(Dictionary<int, S7CommPlusAlarmTexts> texts, IEnumerable<int> languages)
+        {
+            if (!texts.TryGetValue(127, out var template) && !texts.TryGetValue(0, out template))
+                return;
+
+            foreach (var language in languages)
+            {
+                if (language <= 0 || texts.ContainsKey(language))
+                    continue;
+
+                var copy = (S7CommPlusAlarmTexts)template.MemberwiseClone();
+                copy.LanguageId = language;
+                texts.Add(language, copy);
+            }
+        }
+
         internal static S7CommPlusAlarmTexts FromNotificationBlob(ValueBlobSparseArray blob, int languageId)
         {
             var languages = FromNotificationBlobAllLanguages(blob);

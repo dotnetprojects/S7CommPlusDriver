@@ -105,6 +105,11 @@ namespace S7CommPlusDriver.Alarming
             dai.StateChange = S7CommPlusAlarmStateChange.FromValueStruct(str);
             dai.StateChange.SubtypeId = dai_id;
             var alarmTextsByLanguage = S7CommPlusAlarmTexts.FromNotificationBlobAllLanguages((ValueBlobSparseArray)pobj.GetAttribute(Ids.DAI_AlarmTexts_Rid));
+            if (alarmtextsLanguageId > 0)
+                S7CommPlusAlarmTexts.AddInvariantTranslations(alarmTextsByLanguage, new[] { alarmtextsLanguageId });
+            else if (textListResolver?.Target is S7CommPlusTextListCatalog catalog)
+                S7CommPlusAlarmTexts.AddInvariantTranslations(alarmTextsByLanguage, catalog.LanguageIds);
+
             foreach (var alarmTexts in alarmTextsByLanguage.Values)
             {
                 alarmTexts.ApplyAssociatedValues(dai.StateChange.AssociatedValues, textListResolver);

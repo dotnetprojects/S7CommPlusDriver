@@ -115,6 +115,38 @@ namespace S7CommPlusDriver.Tests
         }
 
         [Fact]
+        public void ResolvesProDiagProxiesAndNamedProjectListsWithLanguageFallback()
+        {
+            var values = new S7CommPlusAlarmAssociatedValues { SD_1 = CreateInt(1), SD_2 = CreateInt(101) };
+            var catalog = new S7CommPlusTextListCatalog(new[] { 1031 }, new[]
+            {
+                new S7CommPlusTextList(0x8200, 1031, S7CommPlusTextListScope.LanguageSpecific,
+                    new[] { new S7CommPlusTextListEntry(101, 101, "Fehler") }),
+                new S7CommPlusTextList(0x8203, 1031, S7CommPlusTextListScope.LanguageSpecific,
+                    new[] { new S7CommPlusTextListEntry(101, 101, "Operand") }),
+                new S7CommPlusTextList(42, 0, S7CommPlusTextListScope.LanguageIndependent,
+                    new[] { new S7CommPlusTextListEntry(1, 1, "%Q1.0") })
+            }, new System.Collections.Generic.Dictionary<string, int> { ["SYSTEM__Tag_Adr123_1"] = 42 });
+
+            const string template = "@2%t#SYSTEM_Global_ProDiag_SupervisionCategories@ : " +
+                "@2%t#SYSTEM_Global_ProDiag_SupervisionTypes@ : @1%t#SYSTEM__Tag_Adr123_1@";
+            Assert.Equal("Fehler : Operand : %Q1.0",
+                S7CommPlusAlarmTextFormatter.Format(template, values, 1031, catalog.ResolveText));
+            var texts = new System.Collections.Generic.Dictionary<int, S7CommPlusAlarmTexts>
+            {
+                [127] = new S7CommPlusAlarmTexts { LanguageId = 127, AlarmText = template },
+                [1033] = new S7CommPlusAlarmTexts { LanguageId = 1033, AlarmText = "Explicit" }
+            };
+            S7CommPlusAlarmTexts.AddInvariantTranslations(texts, new[] { 1031, 1033 });
+            texts[1031].ApplyAssociatedValues(values, catalog.ResolveText);
+            Assert.Equal("Fehler : Operand : %Q1.0", texts[1031].AlarmText);
+            Assert.Equal(template, texts[127].AlarmText);
+            Assert.Equal("Explicit", texts[1033].AlarmText);
+            Assert.False(catalog.TryResolve("SYSTEM__Tag_Adr123_42", 1, 1031, out _));
+            Assert.False(catalog.TryResolve("SYSTEM_Global_ProDiag_SupervisionTypes", 101, 1033, out _));
+        }
+
+        [Fact]
         public void TextListCatalogFallsBackForSystemWListNames()
         {
             var catalog = new S7CommPlusTextListCatalog(
