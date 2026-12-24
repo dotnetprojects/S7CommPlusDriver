@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -706,6 +707,30 @@ namespace S7CommPlusDriver.Tests
             await client.GetTagsBySymbolsAsync(new[] { "DB.Value" });
 
             Assert.Equal(2, fake.BrowseVariablesCount);
+        }
+
+        [Fact]
+        public async Task InvalidateSymbolCatalogClearsSessionDatablocksAndTypes()
+        {
+            await using var client = new S7CommPlusClient(new S7CommPlusClientOptions { Address = "127.0.0.1" });
+            var session = new S7CommPlusProtocolSession();
+
+            // Seed the same caches as a PLC browse without opening a network connection.
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(S7CommPlusClient).GetField("_session", flags)!.SetValue(client, session);
+            var datablocks = typeof(S7CommPlusProtocolSession).GetField("dbInfoList", flags)!;
+            var types = typeof(S7CommPlusProtocolSession).GetField("typeInfoList", flags)!;
+            datablocks.SetValue(session, new List<S7CommPlusProtocolSession.DatablockInfo>
+            {
+                new S7CommPlusProtocolSession.DatablockInfo { db_name = "OldDB" }
+            });
+            ((List<PObject>)types.GetValue(session)!).Add(new PObject());
+
+            await client.InvalidateSymbolCatalogAsync();
+
+            // Only null triggers a datablock reload on the next symbol lookup.
+            Assert.Null(datablocks.GetValue(session));
+            Assert.Empty((List<PObject>)types.GetValue(session)!);
         }
 
         /// <summary>Ensures the one-shot accessor-catalog API does not seed the client's retained full-symbol cache.</summary>

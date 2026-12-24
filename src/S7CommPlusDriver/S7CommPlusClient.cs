@@ -418,6 +418,10 @@ namespace S7CommPlusDriver
             {
                 ThrowIfDisposed();
                 _symbolCatalog = null;
+                if (_session is S7CommPlusProtocolSession protocol)
+                {
+                    protocol.InvalidateSymbolMetadata();
+                }
             }
             finally
             {
