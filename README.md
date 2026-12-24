@@ -611,6 +611,11 @@ physical PLC connection and routes notifications by PLC subscription object id.
 Use a second client only when you explicitly want a second physical PLC
 connection, for example for true parallel large metadata transfers.
 
+Alarm subscriptions skip incomplete or unsupported alarm objects, including
+acknowledgements that omit `DAI_CPUAlarmID`. The client logs a warning with
+the notification sequence number, object class and attribute IDs. Other alarms
+in the frame are still delivered. If all objects are skipped, `Alarms` is empty.
+
 `SubscribeAlarmsAsync()` without a language id reads the CPU language catalog
 and explicitly requests its first three languages, avoiding PLCs that reject an
 empty all-language subscription filter. `GetActiveAlarmsAsync()` without a

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using S7CommPlusDriver.Alarming;
 using S7CommPlusDriver.ClientApi;
 using S7CommPlusDriver.Internal;
@@ -343,6 +344,7 @@ namespace S7CommPlusDriver
         private Queue<S7CommPlusAlarmNotification> _notificationReplay = new Queue<S7CommPlusAlarmNotification>();
         private readonly Func<string, long, int, string> _textListResolver;
         private readonly IReadOnlyDictionary<ushort, string> _alarmClassNames;
+        private readonly ILogger _logger;
         private EventHandler<S7CommPlusAlarmNotificationEventArgs> _notificationReceived;
 
         /// <summary>
@@ -352,16 +354,19 @@ namespace S7CommPlusDriver
         /// <param name="alarmTextLanguageId">LCID exposed through the compatibility single-language alarm text property.</param>
         /// <param name="textListResolver">Optional resolver for TIA text-list placeholders embedded in alarm text.</param>
         /// <param name="alarmClassNames">Optional configured class names captured before subscribing.</param>
+        /// <param name="logger">Client logger for skipped alarm objects.</param>
         internal S7CommPlusAlarmSubscription(
             IEnumerable<int> languageIds,
             int alarmTextLanguageId,
             Func<string, long, int, string> textListResolver,
-            IReadOnlyDictionary<ushort, string> alarmClassNames = null)
+            IReadOnlyDictionary<ushort, string> alarmClassNames = null,
+            ILogger logger = null)
         {
             LanguageIds = (languageIds ?? Enumerable.Empty<int>()).Distinct().ToList().AsReadOnly();
             AlarmTextLanguageId = alarmTextLanguageId;
             _textListResolver = textListResolver;
             _alarmClassNames = alarmClassNames ?? new Dictionary<ushort, string>();
+            _logger = logger;
         }
 
         internal int BufferedNotificationCount
@@ -451,12 +456,25 @@ namespace S7CommPlusDriver
             {
                 foreach (var alarmObject in notification.P2Objects)
                 {
-                    var alarm = S7CommPlusAlarm.FromNotificationObject(alarmObject, AlarmTextLanguageId, _textListResolver);
-                    if (alarm != null)
+                    S7CommPlusAlarm alarm;
+                    try
                     {
-                        ApplyAlarmClassName(alarm);
-                        alarms.Add(alarm);
+                        alarm = S7CommPlusAlarm.FromNotificationObject(alarmObject, AlarmTextLanguageId, _textListResolver);
                     }
+                    catch (Exception ex) when (ex is KeyNotFoundException || ex is InvalidCastException ||
+                        ex is IndexOutOfRangeException || ex is ArgumentException || ex is FormatException ||
+                        ex is OverflowException || ex is System.IO.EndOfStreamException)
+                    {
+                        LogSkippedObject(notification, alarmObject, ex);
+                        continue;
+                    }
+                    if (alarm == null)
+                    {
+                        LogSkippedObject(notification, alarmObject, null);
+                        continue;
+                    }
+                    ApplyAlarmClassName(alarm);
+                    alarms.Add(alarm);
                 }
             }
 
@@ -481,6 +499,16 @@ namespace S7CommPlusDriver
             }
 
             handler?.Invoke(this, new S7CommPlusAlarmNotificationEventArgs(alarmNotification));
+        }
+
+        private void LogSkippedObject(Notification notification, PObject obj, Exception error)
+        {
+            if (_logger?.IsEnabled(LogLevel.Warning) == true)
+            {
+                _logger.LogWarning(error,
+                    "Skipping unsupported or malformed alarm object in notification {SequenceNumber}, class {ClassId}, attribute IDs [{AttributeIds}].",
+                    notification.NotificationSequenceNumber, obj.ClassId, string.Join(", ", obj.Attributes.Keys.OrderBy(id => id)));
+            }
         }
     }
 }
