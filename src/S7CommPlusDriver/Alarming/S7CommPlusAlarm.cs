@@ -107,7 +107,8 @@ namespace S7CommPlusDriver.Alarming
             var alarmTextsByLanguage = S7CommPlusAlarmTexts.FromNotificationBlobAllLanguages((ValueBlobSparseArray)pobj.GetAttribute(Ids.DAI_AlarmTexts_Rid));
             if (alarmtextsLanguageId > 0)
                 S7CommPlusAlarmTexts.AddInvariantTranslations(alarmTextsByLanguage, new[] { alarmtextsLanguageId });
-            else if (textListResolver?.Target is S7CommPlusTextListCatalog catalog)
+            // A subscription can request several languages alongside its primary display language.
+            if (textListResolver?.Target is S7CommPlusTextListCatalog catalog)
                 S7CommPlusAlarmTexts.AddInvariantTranslations(alarmTextsByLanguage, catalog.LanguageIds);
 
             foreach (var alarmTexts in alarmTextsByLanguage.Values)
