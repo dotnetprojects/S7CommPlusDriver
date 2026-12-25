@@ -58,7 +58,8 @@ namespace S7CommPlusDriver.Tests
                 }
 
                 using var legacyConnection = AcceptCotpConnection(listener);
-                SendCreateObjectResponse(legacyConnection, HexToBytes(CreateObjectResponseHex), expectClose: true);
+                SendCreateObjectResponse(legacyConnection, HexToBytes(CreateObjectResponseHex));
+                AssertRejectedConnectionClosed(legacyConnection);
             });
 
             try
@@ -124,9 +125,10 @@ namespace S7CommPlusDriver.Tests
                         withChallenge.Write(response, response.Length - 5, 5);
                         response = withChallenge.ToArray();
                     }
-                    SendCreateObjectResponse(firstConnection, response, expectClose: !connects);
+                    SendCreateObjectResponse(firstConnection, response);
                     if (connects)
                     {
+                        Assert.Equal(7, ReadTpkt(firstConnection).Length);
                         var setup = ReadTpkt(firstConnection);
                         Assert.Equal(Functioncode.SetMultiVariables, (setup[14] << 8) | setup[15]);
                         SendResponse(firstConnection, setup, HexToBytes("0232000005420000000034000000"));
@@ -134,10 +136,13 @@ namespace S7CommPlusDriver.Tests
                         connectFinished.Task.GetAwaiter().GetResult();
                         return;
                     }
-                }
 
-                using var legacyConnection = AcceptCotpConnection(listener);
-                SendCreateObjectResponse(legacyConnection, HexToBytes(CreateObjectResponseHex), expectClose: true);
+                    // Service the retry before waiting for teardown of the first socket.
+                    using var legacyConnection = AcceptCotpConnection(listener);
+                    SendCreateObjectResponse(legacyConnection, HexToBytes(CreateObjectResponseHex));
+                    AssertRejectedConnectionClosed(firstConnection);
+                    AssertRejectedConnectionClosed(legacyConnection);
+                }
             });
 
             try
@@ -164,17 +169,15 @@ namespace S7CommPlusDriver.Tests
             return Task.Factory.StartNew(server, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
 
-        private static void SendCreateObjectResponse(NetworkStream connection, byte[] response, bool expectClose)
+        private static void SendCreateObjectResponse(NetworkStream connection, byte[] response)
         {
             var request = ReadTpkt(connection);
             Assert.Equal(Functioncode.CreateObject, (request[14] << 8) | request[15]);
             SendResponse(connection, request, response);
-            if (!expectClose)
-            {
-                Assert.Equal(7, ReadTpkt(connection).Length);
-                return;
-            }
+        }
 
+        private static void AssertRejectedConnectionClosed(NetworkStream connection)
+        {
             // On rejection Windows may reset the socket before the queued empty DT
             // reaches the peer. Once a packet starts, require the entire ACK and EOF.
             var first = ReadByteOrClosed(connection);
