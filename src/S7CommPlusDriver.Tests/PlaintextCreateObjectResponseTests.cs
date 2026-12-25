@@ -178,15 +178,14 @@ namespace S7CommPlusDriver.Tests
 
         private static void AssertRejectedConnectionClosed(NetworkStream connection)
         {
-            // On rejection Windows may reset the socket before the queued empty DT
-            // reaches the peer. Once a packet starts, require the entire ACK and EOF.
-            var first = ReadByteOrClosed(connection);
-            if (first < 0) return;
-            Assert.Equal(3, first);
-            var ack = new byte[7];
-            ack[0] = (byte)first;
-            ReadFully(connection, ack, 1);
-            Assert.Equal(new byte[] { 3, 0, 0, 7, 2, 0xf0, 0x00 }, ack);
+            // An abortive close can discard any suffix of the queued empty DT on
+            // Windows. Validate every delivered byte, including the TPKT length.
+            foreach (var expected in new byte[] { 3, 0, 0, 7, 2, 0xf0, 0 })
+            {
+                var actual = ReadByteOrClosed(connection);
+                if (actual < 0) return;
+                Assert.Equal((int)expected, actual);
+            }
             AssertConnectionClosed(connection);
         }
 
