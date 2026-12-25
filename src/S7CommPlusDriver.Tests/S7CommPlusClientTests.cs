@@ -3092,7 +3092,8 @@ namespace S7CommPlusDriver.Tests
                     WriteEnabled = writeEnabled,
                     RequestTimeout = TimeSpan.FromMilliseconds(requestTimeoutMs),
                     BrowseTimeout = TimeSpan.FromMilliseconds(browseTimeoutMs ?? requestTimeoutMs),
-                    ConnectTimeout = TimeSpan.FromMilliseconds(500),
+                    // Allow for worker scheduling on shared CI runners. Request timeouts stay independent.
+                    ConnectTimeout = TimeSpan.FromSeconds(5),
                     DisconnectTimeout = TimeSpan.FromMilliseconds(100)
                 },
                 () => fake);

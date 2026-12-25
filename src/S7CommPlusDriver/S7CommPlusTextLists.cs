@@ -151,9 +151,36 @@ namespace S7CommPlusDriver
         public static readonly S7CommPlusTextListCatalog Empty = new S7CommPlusTextListCatalog(Array.Empty<int>(), Array.Empty<S7CommPlusTextList>());
 
         private readonly Dictionary<long, S7CommPlusTextList> _listsByLanguageAndId;
+        private readonly Dictionary<string, int> _listIdsByName;
 
         public S7CommPlusTextListCatalog(IEnumerable<int> languageIds, IEnumerable<S7CommPlusTextList> textLists)
+            : this(languageIds, textLists, null)
         {
+        }
+
+        /// <summary>
+        /// Supply engineering names for project-specific text lists. Online text
+        /// libraries contain IDs only. Explicit mappings override system aliases.
+        /// </summary>
+        public S7CommPlusTextListCatalog(IEnumerable<int> languageIds, IEnumerable<S7CommPlusTextList> textLists,
+            IEnumerable<KeyValuePair<string, int>> listIdsByName)
+        {
+            // TIA global ProDiag proxy text lists. Never infer a list ID from
+            // the generated timestamp or suffix of a project-specific name.
+            _listIdsByName = new Dictionary<string, int>(StringComparer.Ordinal)
+            {
+                ["SYSTEM_Global_ProDiag_SupervisionCategories"] = 0x8200,
+                ["SYSTEM_Global_ProDiag_SupervisionSubCategories1"] = 0x8201,
+                ["SYSTEM_Global_ProDiag_SupervisionSubCategories2"] = 0x8202,
+                ["SYSTEM_Global_ProDiag_SupervisionTypes"] = 0x8203
+            };
+            if (listIdsByName != null)
+            {
+                foreach (var pair in listIdsByName)
+                {
+                    _listIdsByName[pair.Key] = pair.Value;
+                }
+            }
             var distinctLanguageIds = CreateDistinctLanguageIds(languageIds);
             var materializedTextLists = textLists == null
                 ? new List<S7CommPlusTextList>()
@@ -182,6 +209,10 @@ namespace S7CommPlusDriver
         public bool TryResolve(string textListName, long value, int languageId, out string text)
         {
             text = null;
+            if (textListName != null && _listIdsByName.TryGetValue(textListName, out var namedId))
+            {
+                return TryResolve(namedId, value, languageId, out text);
+            }
             if (!TryParseTextListId(textListName, out var listId, out var hasLegacySuffix))
             {
                 return false;
