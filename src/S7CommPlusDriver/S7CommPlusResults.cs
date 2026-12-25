@@ -14,6 +14,7 @@ namespace S7CommPlusDriver
 
         public ItemAddress Address { get; }
         public object Value { get; }
+        public uint? RelationIdValue => IsSuccess && Value is ValueRID rid ? rid.GetValue() : (uint?)null;
         public ulong ItemError { get; }
         public bool IsSuccess => ItemError == 0;
     }
