@@ -2257,7 +2257,7 @@ namespace S7CommPlusDriver
             }
 
             // calc dim size
-            if (varType.Softdatatype == Softdatatype.S7COMMP_SOFTDATATYPE_BBOOL)
+            if (Softdatatype.HasAlignedArrayRows(varType.Softdatatype))
             {
                 var remainder = MdimArrayElementCount[0] % 8;
                 if (remainder != 0)
@@ -2580,7 +2580,7 @@ namespace S7CommPlusDriver
             // Browse dimensions are printed left-to-right, while the protocol calculates linear access IDs innermost-first.
             var logicalCounts = dimensions.Reverse().Select(dimension => dimension.ElementCount).ToArray();
             var physicalCounts = (uint[])logicalCounts.Clone();
-            if (varInfo.Softdatatype == Softdatatype.S7COMMP_SOFTDATATYPE_BBOOL)
+            if (Softdatatype.HasAlignedArrayRows(varInfo.Softdatatype))
             {
                 var remainder = physicalCounts[0] % 8;
                 if (remainder != 0)
@@ -2630,7 +2630,7 @@ namespace S7CommPlusDriver
             }
 
             var physicalCounts = (uint[])logicalCounts.Clone();
-            if (varType.Softdatatype == Softdatatype.S7COMMP_SOFTDATATYPE_BBOOL)
+            if (Softdatatype.HasAlignedArrayRows(varType.Softdatatype))
             {
                 var remainder = physicalCounts[0] % 8;
                 if (remainder != 0)
@@ -2742,7 +2742,7 @@ namespace S7CommPlusDriver
                 var physicalElementCount = dimensions[dimensionIndex].ElementCount;
                 if (dimensionIndex == dimensions.Count - 1
                     && dimensions.Count > 1
-                    && aggregateVariable.Softdatatype == Softdatatype.S7COMMP_SOFTDATATYPE_BBOOL)
+                    && Softdatatype.HasAlignedArrayRows(aggregateVariable.Softdatatype))
                 {
                     var remainder = physicalElementCount % 8;
                     if (remainder != 0)

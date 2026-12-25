@@ -59,6 +59,36 @@ namespace S7CommPlusDriver.Tests
             Assert.False(info.ContainsIndexedArray);
         }
 
+        /// <summary>
+        /// The PLC reserves eight access IDs per started group of eight elements in the innermost dimension of a
+        /// multidimensional boolean array. This holds for BBOOL (optimized DB) and for BOOL (non-optimized DB).
+        /// </summary>
+        [Theory]
+        [InlineData(Softdatatype.S7COMMP_SOFTDATATYPE_BOOL, 3u, "[0,2]", "8A0E0001.F.2")]
+        [InlineData(Softdatatype.S7COMMP_SOFTDATATYPE_BOOL, 3u, "[1,0]", "8A0E0001.F.8")]
+        [InlineData(Softdatatype.S7COMMP_SOFTDATATYPE_BOOL, 3u, "[1,2]", "8A0E0001.F.A")]
+        [InlineData(Softdatatype.S7COMMP_SOFTDATATYPE_BOOL, 8u, "[1,1]", "8A0E0001.F.9")]
+        [InlineData(Softdatatype.S7COMMP_SOFTDATATYPE_BOOL, 10u, "[1,1]", "8A0E0001.F.11")]
+        [InlineData(Softdatatype.S7COMMP_SOFTDATATYPE_BBOOL, 3u, "[1,2]", "8A0E0001.F.A")]
+        [InlineData(Softdatatype.S7COMMP_SOFTDATATYPE_BYTE, 3u, "[1,2]", "8A0E0001.F.5")]
+        public void BooleanRowsAreAlignedToEightAccessIds(uint softdatatype, uint columns, string symbol, string expectedAddress)
+        {
+            var info = new VarInfo { AccessSequence = "8A0E0001.F" };
+            var variable = new PVartypeListElement
+            {
+                Softdatatype = softdatatype,
+                OffsetInfoType = new POffsetInfoType_ArrayMDim
+                {
+                    MdimArrayElementCount = new uint[] { columns, 2, 0, 0, 0, 0 },
+                    MdimArrayLowerBounds = new int[6],
+                },
+            };
+
+            ParseIndex(new object[] { symbol, variable, info });
+
+            Assert.Equal(expectedAddress, info.AccessSequence);
+        }
+
         private static PVartypeListElement CreateVariable(bool fbArray, bool twoDimensions)
         {
             var counts = new uint[] { 3, twoDimensions ? 2u : 0u, 0, 0, 0, 0 };
