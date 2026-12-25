@@ -9,7 +9,7 @@ namespace S7CommPlusDriver
         // The PLC reports this code for optional attributes that the block does not have.
         private const ulong MissingBlockAttribute = 0xa0278800004effe0UL;
 
-        int IS7CommPlusBlockBatchSession.GetBlockContents(IReadOnlyList<uint> relationIds, bool sourceOnly, out List<S7CommPlusClientBlockContent> contents)
+        int IS7CommPlusBlockBatchSession.GetBlockContents(IReadOnlyList<uint> relationIds, bool sourceOnly, bool callMetadataOnly, out List<S7CommPlusClientBlockContent> contents)
         {
             contents = new List<S7CommPlusClientBlockContent>();
             if (relationIds.Any(id => !Metadata.TryGetBlockClass(id, out _)))
@@ -21,6 +21,11 @@ namespace S7CommPlusDriver
             {
                 if (!sourceOnly || Metadata.GetBlockHeader(id) == null) return S7CommPlusMetadataService.BlockContentAttributes;
                 Metadata.TryGetBlockClass(id, out var classId);
+                if (callMetadataOnly)
+                    return classId == Ids.DB_Class_Rid || classId == Ids.TechnologyObjectDB_Class_Rid
+                        ? new uint[] { Ids.DataInterface_InterfaceDescription, Ids.Block_BodyDescription,
+                            Ids.FunctionalObject_intRefData, Ids.FunctionalObject_extRefData }
+                        : new uint[] { Ids.Block_BodyDescription, Ids.FunctionalObject_intRefData, Ids.FunctionalObject_extRefData };
                 if (classId == Ids.DB_Class_Rid || classId == Ids.TechnologyObjectDB_Class_Rid || classId == Ids.UDT_Class_Rid)
                     return new uint[] { Ids.DataInterface_LineComments, Ids.DataInterface_InterfaceDescription };
                 return new uint[] { Ids.DataInterface_LineComments, Ids.DataInterface_InterfaceDescription, Ids.Block_BodyDescription,
@@ -50,7 +55,8 @@ namespace S7CommPlusDriver
                         if (errors[blockOffset + attribute] == 0 && values[blockOffset + attribute] is PValue value)
                             obj.Attributes[attributes[attribute]] = value;
                     fallback = !obj.Attributes.ContainsKey(Ids.ObjectVariableTypeName)
-                        || !obj.Attributes.ContainsKey(Ids.DataInterface_InterfaceDescription);
+                        || (!callMetadataOnly || classId == Ids.DB_Class_Rid || classId == Ids.TechnologyObjectDB_Class_Rid)
+                            && !obj.Attributes.ContainsKey(Ids.DataInterface_InterfaceDescription);
                     if (!fallback)
                     {
                         Metadata.ParseBlockContent(id, new[] { obj }, out content);
@@ -62,6 +68,8 @@ namespace S7CommPlusDriver
                 if (result != 0) return result;
                 contents.Add(content);
             }
+            if (callMetadataOnly) return 0;
+
             // Read actual DB type IDs together, then reuse the normal type-information cache.
             var dbs = contents.Select((content, index) => (content, index)).Where(item => item.content.Type == S7CommPlusBlockType.DB).ToArray();
             var typeAddresses = dbs.Select(item => { var address = new ItemAddress(item.content.RelationId, Ids.DB_ValueActual); address.AddLocalId(1); return address; }).ToList();

@@ -502,6 +502,28 @@ namespace S7CommPlusDriver
         /// <param name="sourceOnly">Reuse browsed headers and omit compiled binary fields not needed for source conversion. Defaults to full block content.</param>
         public Task<IReadOnlyList<S7CommPlusClientBlockContent>> GetBlockContentsAsync(IReadOnlyList<uint> relationIds,
             CancellationToken cancellationToken = default, bool sourceOnly = false)
+            => GetBlockBatchAsync(relationIds, cancellationToken, sourceOnly, callMetadataOnly: false);
+
+        /// <summary>
+        /// Reads just the block bodies and internal/external references needed to identify calls.
+        /// For DBs the interface is also included for instance DB association. Does not request
+        /// debug information, compiled code, comments, DB values or type information. A session
+        /// without projection support may return full block contents instead.
+        /// </summary>
+        /// <param name="blocks">One to sixteen distinct entries returned by BrowseBlocksAsync.</param>
+        /// <param name="cancellationToken">Cancels the serialized read.</param>
+        public Task<IReadOnlyList<S7CommPlusClientBlockContent>> GetBlockCallMetadataAsync(
+            IReadOnlyList<S7CommPlusBlockInfo> blocks, CancellationToken cancellationToken = default)
+        {
+            if (blocks == null) throw new ArgumentNullException(nameof(blocks));
+            if (blocks.Count < 1 || blocks.Count > 16 || blocks.Any(block => block == null))
+                throw new ArgumentException("Provide one to sixteen distinct blocks.", nameof(blocks));
+            return GetBlockBatchAsync(blocks.Select(block => block.RelationId).ToArray(),
+                cancellationToken, sourceOnly: true, callMetadataOnly: true);
+        }
+
+        private Task<IReadOnlyList<S7CommPlusClientBlockContent>> GetBlockBatchAsync(
+            IReadOnlyList<uint> relationIds, CancellationToken cancellationToken, bool sourceOnly, bool callMetadataOnly)
         {
             if (relationIds == null) throw new ArgumentNullException(nameof(relationIds));
             if (relationIds.Count < 1 || relationIds.Count > 16 || relationIds.Distinct().Count() != relationIds.Count)
@@ -511,7 +533,7 @@ namespace S7CommPlusDriver
             {
                 if (session is IS7CommPlusBlockBatchSession batch)
                 {
-                    var error = batch.GetBlockContents(ids, sourceOnly, out var contents);
+                    var error = batch.GetBlockContents(ids, sourceOnly, callMetadataOnly, out var contents);
                     ThrowIfError("GetBlockContents", error);
                     return contents;
                 }
