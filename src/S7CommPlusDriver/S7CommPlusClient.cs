@@ -16,7 +16,7 @@ namespace S7CommPlusDriver
     /// <param name="Total">Total number of scalar tag values in the operation.</param>
     public sealed record S7CommPlusWriteProgress(int Processed, int Total);
 
-    public sealed class S7CommPlusClient : IAsyncDisposable
+    public sealed partial class S7CommPlusClient : IAsyncDisposable
     {
         private const int DefaultTagsPerRequest = 20;
         private const int DefaultAlarmLanguageCount = 3;

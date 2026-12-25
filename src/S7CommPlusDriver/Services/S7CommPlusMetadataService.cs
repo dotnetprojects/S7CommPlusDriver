@@ -39,7 +39,7 @@ namespace S7CommPlusDriver
         }
 
 
-        public int BrowseBlocks(out List<S7CommPlusBlockInfo> exploreData)
+        public int BrowseBlocks(out List<S7CommPlusBlockInfo> exploreData, Dictionary<uint, string> stamps = null)
         {
             int res;
             Browser vars = new Browser();
@@ -60,6 +60,14 @@ namespace S7CommPlusDriver
             exploreReq.AddressList.Add(Ids.ObjectVariableTypeName);
             exploreReq.AddressList.Add(Ids.Block_BlockNumber);
             exploreReq.AddressList.Add(Ids.Block_BlockLanguage);
+            if (stamps != null)
+            {
+                exploreReq.AddressList.Add(Ids.Block_RuntimeModified);
+                exploreReq.AddressList.Add(Ids.Block_CRC);
+                exploreReq.AddressList.Add(Ids.Block_FunctionalSignature);
+                exploreReq.AddressList.Add(Ids.FunctionalObject_ParameterModified);
+                exploreReq.AddressList.Add(Ids.FunctionalObject_InterfaceSignature);
+            }
 
             res = _requests.SendExplore(exploreReq, out exploreRes);
             if (res != 0)
@@ -120,6 +128,11 @@ namespace S7CommPlusDriver
                         var lang = ob.Attributes.TryGetValue(Ids.Block_BlockLanguage, out var languageValue) && languageValue is ValueUInt language
                             ? language.GetValue() : 0;
                         data.Language = (S7CommPlusProgrammingLanguage)lang;
+                        if (stamps != null)
+                        {
+                            var stamp = BlockChangeStamp(ob);
+                            if (stamp != null) stamps[relid] = stamp;
+                        }
                         exploreData.Add(data);
                         break;
                 }
@@ -128,6 +141,30 @@ namespace S7CommPlusDriver
             #endregion
 
             return 0;
+        }
+
+        internal static string BlockChangeStamp(PObject block)
+        {
+            // Use raw protocol values: DateTime conversion loses sub-tick precision.
+            // Many CPUs omit CRC/signature values for ordinary blocks. Require a
+            // runtime stamp and, for code, a parameter stamp before allowing reuse.
+            ulong? Number(uint id) => block.Attributes.TryGetValue(id, out var value) ? TryGetUInt64(value) : null;
+            var db = block.ClassId == Ids.DB_Class_Rid || block.ClassId == Ids.TechnologyObjectDB_Class_Rid;
+            if (!(Number(Ids.Block_RuntimeModified) > 0) || (!db && !(Number(Ids.FunctionalObject_ParameterModified) > 0)))
+                return null;
+
+            using var bytes = new MemoryStream();
+            foreach (var id in new uint[] { Ids.Block_RuntimeModified, Ids.Block_CRC, Ids.Block_FunctionalSignature,
+                Ids.FunctionalObject_ParameterModified, Ids.FunctionalObject_InterfaceSignature })
+            {
+                if (!block.Attributes.TryGetValue(id, out var value)) bytes.WriteByte(0);
+                else
+                {
+                    bytes.WriteByte(1);
+                    value.Serialize(bytes);
+                }
+            }
+            return Convert.ToBase64String(bytes.ToArray());
         }
 
         private byte[] _structureFingerprint;
