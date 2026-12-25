@@ -9,7 +9,7 @@ using TlsProtocolVersion = Org.BouncyCastle.Tls.ProtocolVersion;
 
 namespace S7CommPlusDriver.Tls
 {
-    internal sealed class BouncyCastleTlsConnector : IS7TlsConnector
+    internal sealed class BouncyCastleTlsConnector : IS7TlsConnector, IS7TlsInputCompletion
     {
         private const string OmsExporterLabel = "EXPERIMENTAL_OMS";
         private const int OmsExporterSecretLength = 32;
@@ -62,6 +62,15 @@ namespace S7CommPlusDriver.Tls
             }
 
             _recordStream.AddIncoming(data, dataLength);
+        }
+
+        public void CompleteInput(int timeoutMilliseconds)
+        {
+            // CompleteAdding preserves queued TLS records. Dispose would stop the reader
+            // before it could deliver the last authenticated application record.
+            _recordStream.Complete();
+            if (_readerThread.IsAlive && _readerThread != Thread.CurrentThread)
+                _readerThread.Join(timeoutMilliseconds);
         }
 
         public int Receive(ref byte[] buffer, int bufferSize)

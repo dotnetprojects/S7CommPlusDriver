@@ -199,6 +199,37 @@ namespace S7CommPlusDriver.Tests
         }
 
         [Fact]
+        public void PeerEofFollowsPendingTlsResponseBeforeDisposal()
+        {
+            using var client = new S7Client(() => CreateDataTransport());
+            var events = new System.Collections.Generic.List<string>();
+            var tls = new BufferedTlsConnector(client, events);
+            SetField(client, "m_sslconn", tls);
+            SetField(client, "m_SslActive", true);
+            client.OnDataReceived = (data, _) => events.Add($"response:{data[0]}");
+            client.OnReceiveError = error => events.Add($"error:{error}");
+
+            Assert.True(StartReceiver(client).Join(5000));
+            Assert.Equal(new[] { "response:114", $"error:{S7Consts.errTCPConnectionReset}", "disposed" }, events);
+        }
+
+        private sealed class BufferedTlsConnector(S7Client client, System.Collections.Generic.List<string> events)
+            : IS7TlsConnector, IS7TlsInputCompletion
+        {
+            private byte[]? pending;
+            public void ReadCompleted(byte[] data, int length) => pending = data;
+            public void CompleteInput(int timeoutMilliseconds)
+            {
+                if (pending != null)
+                    ((IS7TlsPlaintextCallback)client).OnPlaintextData(pending, pending.Length);
+            }
+            public void Dispose() => events.Add("disposed");
+            public void Write(byte[] data, int dataLength) => throw new NotSupportedException();
+            public int Receive(ref byte[] buffer, int bufferSize) => throw new NotSupportedException();
+            public byte[] GetOmsExporterSecret() => throw new NotSupportedException();
+        }
+
+        [Fact]
         public void TlsReaderContainsThrowingErrorHandler()
         {
             var callback = new ThrowingTlsCallback();

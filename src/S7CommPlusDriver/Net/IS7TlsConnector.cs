@@ -10,6 +10,12 @@ namespace S7CommPlusDriver
         byte[] GetOmsExporterSecret();
     }
 
+    /// <summary>Finish encrypted input before reporting a peer-initiated EOF to the protocol layer.</summary>
+    internal interface IS7TlsInputCompletion
+    {
+        void CompleteInput(int timeoutMilliseconds);
+    }
+
     internal interface IS7TlsConnectorCallback
     {
         void WriteData(byte[] data, int dataLength);

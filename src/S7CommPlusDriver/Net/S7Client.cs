@@ -381,7 +381,13 @@ namespace S7CommPlusDriver
 				}
 				else if (receiveError != 0 && receiveError != S7Consts.errTCPReceiveTimeout)
 				{
-					NotifyReceiveError(receiveError);
+					// The peer may close immediately after its final DeleteObject reply.
+					// Preserve wire order if decryption runs on a separate reader thread.
+					if (receiveError == S7Consts.errTCPConnectionReset && m_SslActive &&
+						m_sslconn is IS7TlsInputCompletion buffered)
+						buffered.CompleteInput(_RecvTimeout > 0 ? Math.Min(_RecvTimeout, DefaultTimeout) : DefaultTimeout);
+					if (!m_runThread_DoStop)
+						NotifyReceiveError(receiveError);
 					break;
 				}
 			}
