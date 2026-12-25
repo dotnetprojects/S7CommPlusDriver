@@ -28,6 +28,19 @@ namespace S7CommPlusDriver.Tests
         }
 
         [Fact]
+        public async Task CallMetadataUsesSerializedFallbackAndValidatesIds()
+        {
+            var client = CreateClient(new FakeS7CommPlusSession());
+            var blocks = new[] { new S7CommPlusBlockInfo { RelationId = 7 }, new S7CommPlusBlockInfo { RelationId = 8 } };
+            var result = await client.GetBlockCallMetadataAsync(blocks);
+            Assert.Equal(new uint[] { 7, 8 }, result.Select(item => item.RelationId));
+            await Assert.ThrowsAsync<ArgumentException>(() => client.GetBlockCallMetadataAsync(new[] { blocks[0], blocks[0] }));
+            await Assert.ThrowsAsync<ArgumentException>(() => client.GetBlockCallMetadataAsync(Array.Empty<S7CommPlusBlockInfo>()));
+            await Assert.ThrowsAsync<ArgumentException>(() => client.GetBlockCallMetadataAsync(Enumerable.Range(1, 17)
+                .Select(i => new S7CommPlusBlockInfo { RelationId = (uint)i }).ToArray()));
+        }
+
+        [Fact]
         public async Task BlockBatchRejectsEmptyDuplicateAndOversizedRequests()
         {
             var client = CreateClient(new FakeS7CommPlusSession());
