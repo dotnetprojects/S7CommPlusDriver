@@ -26,6 +26,16 @@ namespace S7CommPlusDriver
         /// </summary>
         public Task<IReadOnlyDictionary<string, S7CommPlusDbMember>> ResolveDbMembersAsync(
             uint dbRelationId, IEnumerable<string> paths, CancellationToken cancellationToken = default)
+            => ResolveDbMembersCoreAsync(dbRelationId, paths, false, cancellationToken);
+
+        /// <summary>Resolve only types published in the type container. For servers
+        /// that expose a project export but cannot handle individual system type requests.</summary>
+        public Task<IReadOnlyDictionary<string, S7CommPlusDbMember>> ResolvePublishedDbMembersAsync(
+            uint dbRelationId, IEnumerable<string> paths, CancellationToken cancellationToken = default)
+            => ResolveDbMembersCoreAsync(dbRelationId, paths, true, cancellationToken);
+
+        private Task<IReadOnlyDictionary<string, S7CommPlusDbMember>> ResolveDbMembersCoreAsync(
+            uint dbRelationId, IEnumerable<string> paths, bool publishedOnly, CancellationToken cancellationToken)
         {
             if ((dbRelationId >> 16) != 0x8A0E || (dbRelationId & 0xFFFF) == 0)
                 throw new ArgumentOutOfRangeException(nameof(dbRelationId));
@@ -47,10 +57,17 @@ namespace S7CommPlusDriver
 
                 // Index each returned type once for large batches of GRAPH steps or CEM nodes.
                 var types = new Dictionary<uint, Dictionary<string, PVartypeListElement>>();
+                if (publishedOnly)
+                {
+                    ThrowIfError(operation, protocol.GetTypeInformation(Ids.ObjectOMSTypeInfoContainer, out var published));
+                    foreach (var obj in published)
+                        if (!types.ContainsKey(obj.RelationId)) types.Add(obj.RelationId, S7CommPlusProtocolSession.IndexDbFields(obj));
+                }
                 Dictionary<string, PVartypeListElement> Load(uint id)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (types.TryGetValue(id, out var cached)) return cached;
+                    if (publishedOnly) return null;
                     ThrowIfError(operation, protocol.GetTypeInformation(id, out var objects));
                     foreach (var obj in objects)
                         if (!types.ContainsKey(obj.RelationId)) types.Add(obj.RelationId, S7CommPlusProtocolSession.IndexDbFields(obj));

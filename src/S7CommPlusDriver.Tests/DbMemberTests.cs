@@ -17,6 +17,30 @@ namespace S7CommPlusDriver.Tests
             => S7CommPlusProtocolSession.ResolveDbMember(db, root, path,
                 id => S7CommPlusProtocolSession.IndexDbFields(load(id)));
 
+        [Fact]
+        public void InstanceTypeRequiresSuccessfulRidRead()
+        {
+            var address = new ItemAddress(0x8A0E0002, Ids.DB_ValueActual) { LID = [1] };
+            const uint type = 0x93000015;
+            Assert.Equal(type, new S7CommPlusReadResult(address, new ValueRID(type), 0).RelationIdValue);
+            Assert.Null(new S7CommPlusReadResult(address, new ValueRID(type), 1).RelationIdValue);
+            Assert.Null(new S7CommPlusReadResult(address, type, 0).RelationIdValue);
+        }
+
+        [Fact]
+        public void MissingGraphSystemTypeLeavesContactReadableAndStepUnknown()
+        {
+            var root = new PObject(0x93000015, 0, 0);
+            root.AddTagDescription("Step", Field(17, new POffsetInfoType_Struct
+                { OptimizedAddress = 860, RelationId = 0x0208008A }, 0xCAC0));
+            root.AddTagDescription("Input", Field(40, new POffsetInfoType_Std { OptimizedAddress = 24 }, 0x8090));
+            var index = S7CommPlusProtocolSession.IndexDbFields(root);
+            S7CommPlusDbMember? Read(string path) => S7CommPlusProtocolSession.ResolveDbMember(
+                0x8A0E0002, root.RelationId, path, id => id == root.RelationId ? index : null);
+            Assert.Null(Read("Step.X"));
+            Assert.Equal(192u, Read("Input")?.BitOffset);
+        }
+
         [Theory]
         [InlineData(2u, "BYTE")]
         [InlineData(52u, "USINT")]
