@@ -271,6 +271,7 @@ namespace S7CommPlusDriver
             options.Logger.LogDebug("Legacy S7CommPlus challenge authentication accepted by PLC {Address}:{Port}.", options.Address, options.Port);
 
             m_LegacySessionKey = sessionKey;
+            m_LegacyS71200 = keyFamily == EPublicKeyFamily.S71200;
             m_LegacyDigestActive = true;
             m_SequenceNumber = 2;
             m_IntegrityId = uint.MaxValue;

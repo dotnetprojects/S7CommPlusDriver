@@ -241,7 +241,8 @@ namespace S7CommPlusDriver
 
         int IS7CommPlusSession.CreateAlarmSubscription(uint[] languageIds, short initialCreditLimit, out uint subscriptionObjectId)
         {
-            return AlarmSubscriptions.Create(languageIds, initialCreditLimit, out subscriptionObjectId);
+            return AlarmSubscriptions.Create(languageIds, initialCreditLimit, out subscriptionObjectId,
+                m_ServerSessionVersion, m_LegacyS71200);
         }
 
         int IS7CommPlusSession.WaitForAlarmNotifications(uint subscriptionObjectId, int timeoutMilliseconds, short creditLimitStep, out List<Notification> notifications)

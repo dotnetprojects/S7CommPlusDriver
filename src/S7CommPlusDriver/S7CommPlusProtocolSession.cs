@@ -62,6 +62,7 @@ namespace S7CommPlusDriver
         private long m_LegacyDigestTraceSequence;
 #endif
         private ValueStruct m_ServerSessionVersion;
+        private bool m_LegacyS71200;
         private S7CommPlusSecurityMode m_NegotiatedSecurityMode = S7CommPlusSecurityMode.Tls;
         private S7CommPlusCommunicationResourceSnapshot m_CommunicationResources = new S7CommPlusCommunicationResourceSnapshot();
         private string m_LastErrorDetail = string.Empty;
@@ -1239,6 +1240,7 @@ namespace S7CommPlusDriver
             m_LegacySessionKey = null;
             m_NegotiatedSecurityMode = S7CommPlusSecurityMode.Tls;
             m_ServerSessionVersion = null;
+            m_LegacyS71200 = false;
             m_ReceivedPDU = null;
             m_ReceivedTempPDU = null;
             m_ReceivedNeedMoreDataForCompletePDU = false;

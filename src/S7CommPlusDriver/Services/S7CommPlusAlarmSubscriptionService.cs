@@ -52,7 +52,17 @@ namespace S7CommPlusDriver
             return Create(languageIds, S7CommPlusProtocolConstants.DefaultSubscriptionCreditLimit, out _);
         }
 
-        public int Create(uint[] languageIds, short initialCreditLimit, out uint subscriptionObjectId)
+        private static bool IsS71200(ValueStruct version)
+        {
+            return version != null
+                && version.TryGetStructElement(Ids.LID_SessionVersionSystemPAOMString, out var device)
+                && device is ValueWString text
+                && System.Text.RegularExpressions.Regex.IsMatch(text.GetValue() ?? "",
+                    @"(?:^|;)\s*(?:6ES7|6AG1) 21[0-9]-");
+        }
+
+        public int Create(uint[] languageIds, short initialCreditLimit, out uint subscriptionObjectId,
+            ValueStruct serverSessionVersion = null, bool legacyS71200 = false)
         {
             subscriptionObjectId = 0;
             LastDiagnostic = "";
@@ -84,15 +94,15 @@ namespace S7CommPlusDriver
             asrefsobj.AddAttribute(Ids.ObjectVariableTypeName, new ValueWString(S7CommPlusProtocolConstants.AlarmSubscriptionName));
             asrefsobj.AddAttribute(Ids.SubscriptionReferenceMode, new ValueUSInt(S7CommPlusProtocolConstants.AlarmSubscriptionTriggerAndTransmitMode));
             asrefsobj.AddAttribute(Ids.AlarmSubSystem_AlarmDomain, new ValueUIntArray(new ushort[10] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, S7CommPlusProtocolConstants.ValueArrayFlag));
-            // Also variant to set explicit the alarm domain as filter, for example:
-            // {1, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272}
-            // ASOM calls 7731 AlarmDomain2; observed value 65535 subscribes to all alarm domains.
-            asrefsobj.AddAttribute(Ids.AlarmSubscr_AlarmDomain2, new ValueUIntArray(new ushort[1] { S7CommPlusProtocolConstants.AlarmDomainAll }, S7CommPlusProtocolConstants.ValueAddressArrayFlag));
-            // OPTION:
-            // Send text informations with the message, we don't need to browse them in advance.
-            // PLCcom names AID 8181 AlarmSubscr_AlarmTextLangIdentifier; an empty array requests all text languages.
-            asrefsobj.AddAttribute(Ids.AlarmSubscr_AlarmTextLangIdentifier, new ValueUDIntArray(languageIds, S7CommPlusProtocolConstants.ValueAddressArrayFlag)); // Empty for all languages. Otherwise e.g. 1031 for de-DE or the requested language.
-            asrefsobj.AddAttribute(Ids.AlarmSubscr_SendAlarmTextIdentifier, new ValueBool(true));
+            // Physical S7-1200 CPUs reject these optional attributes with INVALID_AID, even over TLS.
+            if (!legacyS71200 && !IsS71200(serverSessionVersion))
+            {
+                asrefsobj.AddAttribute(Ids.AlarmSubscr_AlarmDomain2, new ValueUIntArray(
+                    new ushort[] { S7CommPlusProtocolConstants.AlarmDomainAll }, S7CommPlusProtocolConstants.ValueAddressArrayFlag));
+                asrefsobj.AddAttribute(Ids.AlarmSubscr_AlarmTextLangIdentifier,
+                    new ValueUDIntArray(languageIds, S7CommPlusProtocolConstants.ValueAddressArrayFlag));
+                asrefsobj.AddAttribute(Ids.AlarmSubscr_SendAlarmTextIdentifier, new ValueBool(true));
+            }
 
             asrefsobj.AddRelation(Ids.AlarmSubscriptionRef_itsAlarmSubsystem, Ids.NativeObjects_theAlarmSubsystem_Rid);
             subsobj.AddObject(asrefsobj);

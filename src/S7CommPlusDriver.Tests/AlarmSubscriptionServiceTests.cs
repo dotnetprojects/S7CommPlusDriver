@@ -10,6 +10,36 @@ namespace S7CommPlusDriver.Tests
     /// </summary>
     public sealed class AlarmSubscriptionServiceTests
     {
+        // ServerSessionVersion fixtures from gijzelaerr/s7commplus-python #240, tests/test_s7_alarm.py.
+        [Theory]
+        [InlineData("1;6ES7 211-1AE40-0XB0 ;V4.7", false, false)]
+        [InlineData("1;6ES7 214-1AG40-0XB0 ;V4.5", false, false)]
+        [InlineData("1;6ES7 511-1AK01-0AB0;V2.9", false, true)]
+        [InlineData("1;6ES7 512-1SM03-0AB0;V4.1", false, true)]
+        [InlineData("1;6ES7 217-1AG90-0XB0 ;V4.9", false, false)]
+        [InlineData("1;6AG1 214-1AG40-2XB0 ;V4.5", false, false)]
+        [InlineData("1;6ES7 SIM-01200-VPLC;V4.7", false, true)]
+        [InlineData(null, true, false)]
+        [InlineData(null, false, true)]
+        public void SelectsAlarmAttributesByDevice(string? device, bool legacyS71200, bool extended)
+        {
+            var session = new CapturingProtocolSession();
+            var service = new S7CommPlusAlarmSubscriptionService(session);
+            var version = new ValueStruct(Ids.ServerSessionVersion);
+            if (device != null)
+                version.AddStructElement(Ids.LID_SessionVersionSystemPAOMString, new ValueWString(device));
+
+            service.Create(new uint[] { 1031 }, 10, out _, version, legacyS71200);
+
+            var request = Assert.IsType<CreateObjectRequest>(session.Request);
+            var attributes = request.RequestObject.GetObjects()
+                .Single(child => child.ClassId == Ids.AlarmSubscriptionRef_Class_Rid).Attributes;
+            Assert.True(attributes.ContainsKey(2659));
+            Assert.Equal(extended, attributes.ContainsKey(7731));
+            Assert.Equal(extended, attributes.ContainsKey(8181));
+            Assert.Equal(extended, attributes.ContainsKey(8173));
+        }
+
         /// <summary>
         /// Ensures each PLC allocates its alarm-reference relation ID so independent HMI clients cannot collide on a
         /// shared fixed identifier.
