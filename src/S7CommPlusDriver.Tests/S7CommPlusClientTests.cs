@@ -133,6 +133,31 @@ namespace S7CommPlusDriver.Tests
             Assert.Equal(0, fake.ReadCount);
         }
 
+        // Adapted from gijzelaerr/s7commplus-python #344, tests/test_read_size.py.
+        [Theory]
+        [InlineData(false, 3)]
+        [InlineData(false, 5)]
+        [InlineData(true, 3)]
+        [InlineData(true, 5)]
+        public async Task ByteRangesRejectWrongLengthAndAllowNextRead(bool markers, int returnedLength)
+        {
+            var data = Enumerable.Range(0, 16).Select(i => (byte)i).ToArray();
+            var fake = new FakeS7CommPlusSession
+            {
+                ReadHandler = _ => (0, new List<object?> { new ValueBlob(0, data.Take(returnedLength).ToArray()) },
+                    new List<ulong> { 0 })
+            };
+            await using var client = CreateClient(fake);
+            Task<byte[]> ReadFour() => markers
+                ? client.ReadBytesAsync(S7CommPlusMemoryArea.Markers, 0, 4)
+                : client.ReadBytesAsync(2, 0, 4);
+
+            var error = await Assert.ThrowsAsync<S7CommPlusException>(ReadFour);
+            Assert.Equal(S7Consts.errCliInvalidPlcAnswer, error.ErrorCode);
+            returnedLength = 4;
+            Assert.Equal(new byte[] { 0, 1, 2, 3 }, await ReadFour());
+        }
+
         [Fact]
         public async Task ByteRangesRejectShortReadsAndReportPlcItemErrors()
         {
