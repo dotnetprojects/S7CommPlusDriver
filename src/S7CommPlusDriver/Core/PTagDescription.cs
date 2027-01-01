@@ -87,8 +87,7 @@ namespace S7CommPlusDriver
             if ((wireFlags & AttrHmiReadonly) != 0) flags |= 0x0400;
             if ((wireFlags & AttrHmiAccessible) != 0) flags |= 0x0200;
 
-            // Store a synthetic modern offsetinfotype in bits 12..15 for debugging only;
-            // Browser uses OffsetInfoType object methods, not these bits, after deserialize.
+            // Match the modern offset record type in bits 12..15 for shared metadata handling.
             int modernType = offsetInfoType switch
             {
                 OffsetInfoPlainStatic => (int)POffsetInfoType.OffsetInfoType.Std,

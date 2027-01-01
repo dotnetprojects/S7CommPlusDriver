@@ -11,6 +11,38 @@ namespace S7CommPlusDriver.Tests
 {
     public sealed class BrowserArrayTests
     {
+        // gijzelaerr/s7commplus-python #310: S7-1500 V2.9 IEC_TIMER RU, IN, Q and standard DB bool5.
+        [Theory]
+        [InlineData("0c000000709d275f0180810014000c00", 0, 0)]
+        [InlineData("0d000000bd0e31fc018a801114000c00", 1, 1)]
+        [InlineData("0e0000002bb8a813018e812214000c00", 2, 2)]
+        [InlineData("1c00000058369a4c018ac05d24002400", 5, 5)]
+        [InlineData("0d000000bd0e31fc018a005314000c00", 3, 5)] // Distinct positions, classic flag clear.
+        [InlineData("0d000000bd0e31fc011a820014000c00", 2, 2)] // Struct member.
+        public void BoolPositionsFollowOffsetRecordLayout(string hex, int optimizedBit, int standardBit)
+        {
+            using var stream = new MemoryStream(Enumerable.Range(0, hex.Length / 2)
+                .Select(i => Convert.ToByte(hex.Substring(i * 2, 2), 16)).ToArray());
+            var field = new PVartypeListElement();
+            field.Deserialize(stream);
+            var type = new PObject(100, 0, 0);
+            type.AddTagDescription("Flag", field);
+            var browser = new Browser(false);
+            browser.AddBlockNode(eNodeType.Root, "Data", 0x8A0E0001, type.RelationId);
+            browser.SetTypeInfoContainerObjects(new List<PObject> { type });
+            browser.BuildTree();
+            browser.BuildFlatList();
+            var variable = Assert.Single(browser.GetVarInfoList());
+            Assert.Equal(optimizedBit, variable.OptBitoffset);
+            Assert.Equal(standardBit, variable.NonOptBitoffset);
+
+            var member = S7CommPlusProtocolSession.ResolveDbMember(0x8A0E0001, type.RelationId, "Flag",
+                _ => S7CommPlusProtocolSession.IndexDbFields(type));
+            var expected = field.GetAttributeFlagOptimizedAccess()
+                ? variable.OptAddress * 8 + optimizedBit : variable.NonOptAddress * 8 + standardBit;
+            Assert.Equal((uint)expected, member?.BitOffset);
+        }
+
         [Theory]
         [InlineData(OffsetInfoType.Array1Dim, 5, 8, 5)]
         [InlineData(OffsetInfoType.StructElemArray1Dim, 8, 5, 5)]

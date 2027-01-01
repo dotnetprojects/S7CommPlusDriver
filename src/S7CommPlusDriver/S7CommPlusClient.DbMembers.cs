@@ -170,12 +170,18 @@ namespace S7CommPlusDriver
                         var packed = field.Softdatatype == Softdatatype.S7COMMP_SOFTDATATYPE_BOOL ||
                             (!optimized && field.Softdatatype == Softdatatype.S7COMMP_SOFTDATATYPE_BBOOL);
                         var width = packed ? 1 : 8;
-                        // Struct-element records store the packed bit in the attribute word.
-                        var bit = !packed ? 0 : (field.AttributeFlags >> 12) == (int)POffsetInfoType.OffsetInfoType.StructElemStd
-                            ? field.GetAttributeBitoffset()
-                            : optimized ? field.GetBitoffsetinfoOptimizedBitoffset()
-                            : field.GetBitoffsetinfoFlagClassic() ? field.GetBitoffsetinfoNonoptimizedBitoffset()
-                            : field.GetAttributeBitoffset();
+                        int bit = 0;
+                        if (packed)
+                        {
+                            var record = (POffsetInfoType.OffsetInfoType)(field.AttributeFlags >> 12);
+                            if (record == POffsetInfoType.OffsetInfoType.StructElemStd)
+                                bit = field.GetAttributeBitoffset();
+                            else if (record == POffsetInfoType.OffsetInfoType.Std)
+                                bit = field.GetBoolBitOffset(optimized);
+                            else
+                                bit = optimized ? field.GetBitoffsetinfoOptimizedBitoffset()
+                                    : field.GetBoolBitOffset(optimized: false);
+                        }
                         bytes += retain ? retainBase : volatileBase;
                         var bits = bytes * 8 + (uint)bit + index * (uint)width;
                         return new S7CommPlusDbMember(db & 0xFFFF, db, root, field.Softdatatype,

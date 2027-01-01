@@ -2351,10 +2351,8 @@ namespace S7CommPlusDriver
 
             if (varType.Softdatatype == Softdatatype.S7COMMP_SOFTDATATYPE_BOOL)
             {
-                varInfo.OptBitoffset = varType.GetAttributeBitoffset();
-                varInfo.NonOptBitoffset = varType.GetBitoffsetinfoFlagClassic()
-                    ? varType.GetBitoffsetinfoNonoptimizedBitoffset()
-                    : varType.GetAttributeBitoffset();
+                varInfo.OptBitoffset = varType.GetBoolBitOffset(optimized: true);
+                varInfo.NonOptBitoffset = varType.GetBoolBitOffset(optimized: false);
             }
             else if (varType.Softdatatype == Softdatatype.S7COMMP_SOFTDATATYPE_BBOOL)
             {

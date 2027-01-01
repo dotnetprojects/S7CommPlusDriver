@@ -130,6 +130,17 @@ namespace S7CommPlusDriver
             return (AttributeFlags & S7COMMP_TAGDESCR_ATTRIBUTE2_BITOFFSET);
         }
 
+        internal int GetBoolBitOffset(bool optimized)
+        {
+            // Type 8 stores both bit positions separately, even when the classic flag is clear.
+            if ((AttributeFlags >> 12) == (int)POffsetInfoType.OffsetInfoType.Std)
+                return optimized ? GetBitoffsetinfoOptimizedBitoffset() : GetBitoffsetinfoNonoptimizedBitoffset();
+
+            return !optimized && GetBitoffsetinfoFlagClassic()
+                ? GetBitoffsetinfoNonoptimizedBitoffset()
+                : GetAttributeBitoffset();
+        }
+
         public bool GetAttributeFlagHmiVisible()
         {
             return ((AttributeFlags & S7COMMP_TAGDESCR_ATTRIBUTE2_HMIVISIBLE) != 0);

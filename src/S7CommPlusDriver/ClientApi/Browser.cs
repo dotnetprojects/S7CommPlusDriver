@@ -202,26 +202,10 @@ namespace S7CommPlusDriver
                     // Multi-instance FB storage is split into retain and volatile sections.
                     info.OptAddress = checked(info.OptAddress +
                         (node.Vte.GetBitoffsetinfoFlagRetain() ? fbRetainOffset : fbVolatileOffset));
-                    // Special case #1:
-                    // There is a strange behaviour when transmitting bitoffsets in not-optmized DBs.
-                    // If a bool is inside a struct, the offsetinformation is in the attributes (last 3 bits.
-                    // Bitoffsetinfo bit classic is false in this case.
-                    // Don't know if this a bug in Plcsim (where I tested with) or intentional.
-                    //
-                    // Special case #2:
-                    // System datatypes like IEC_COUNTER, etc. have Bools with Bitoffsets, even when they are locates in optimized DBs.
-                    // The bitoffset is then located in the Attributes and not in the bitoffset
                     if (node.Softdatatype == Softdatatype.S7COMMP_SOFTDATATYPE_BOOL)
                     {
-                        info.OptBitoffset = node.Vte.GetAttributeBitoffset();
-                        if (node.Vte.GetBitoffsetinfoFlagClassic())
-                        {
-                            info.NonOptBitoffset = node.Vte.GetBitoffsetinfoNonoptimizedBitoffset();
-                        }
-                        else
-                        {
-                            info.NonOptBitoffset = node.Vte.GetAttributeBitoffset();
-                        }
+                        info.OptBitoffset = node.Vte.GetBoolBitOffset(optimized: true);
+                        info.NonOptBitoffset = node.Vte.GetBoolBitOffset(optimized: false);
                     }
                     else if (node.Softdatatype == Softdatatype.S7COMMP_SOFTDATATYPE_BBOOL)
                     {
