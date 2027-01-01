@@ -2720,6 +2720,36 @@ namespace S7CommPlusDriver
             return s;
         }
 
+        // Type zero contains key/PValue pairs. Preserve their wire bytes without the terminating key.
+        private static byte[] ReadMembers(Stream buffer, bool disableVlq)
+        {
+            long start = buffer.Position;
+            while (true)
+            {
+                long keyPosition = buffer.Position;
+                uint key;
+                if (disableVlq)
+                {
+                    if (S7p.DecodeUInt32(buffer, out key) == 0)
+                        throw new InvalidDataException("Missing BLOB member key.");
+                }
+                else
+                    S7p.DecodeUInt32Vlq(buffer, out key);
+
+                if (key == 0)
+                {
+                    long end = buffer.Position;
+                    int length = checked((int)(keyPosition - start));
+                    buffer.Position = start;
+                    if (S7p.DecodeOctets(buffer, length, out var bytes) != length)
+                        throw new InvalidDataException("Truncated BLOB members.");
+                    buffer.Position = end;
+                    return bytes ?? Array.Empty<byte>();
+                }
+                PValue.Deserialize(buffer, disableVlq);
+            }
+        }
+
         public static ValueBlob Deserialize(Stream buffer, byte flags, bool disableVlq)
         {
             UInt32 blobRootId;
@@ -2742,7 +2772,8 @@ namespace S7CommPlusDriver
             if (blobRootId > 1)
             {
                 hasBlobType = true;
-                S7p.DecodeUInt64(buffer, out _); // Don't use it for now. All bytes were zero so far.
+                if (S7p.DecodeUInt64(buffer, out _) == 0)
+                    throw new InvalidDataException("Missing type-safe BLOB timestamp.");
                 // Older S7-1500 alarm values use the two-byte VLQ 81 03.
                 if (disableVlq)
                 {
@@ -2756,6 +2787,11 @@ namespace S7CommPlusDriver
                 }
                 switch (blobType)
                 {
+                    case 0:
+                        return new ValueBlob(blobRootId, ReadMembers(buffer, disableVlq), flags)
+                        {
+                            HasBlobType = true
+                        };
                     case 0x02:
                     case 0x03:
                     case 0x83:
@@ -2777,8 +2813,8 @@ namespace S7CommPlusDriver
             {
                 S7p.DecodeUInt32(buffer, out blobSize);
             }
-            value = new byte[blobSize];
-            S7p.DecodeOctets(buffer, (int)blobSize, out value);
+            if (blobSize > int.MaxValue || S7p.DecodeOctets(buffer, (int)blobSize, out value) != blobSize)
+                throw new InvalidDataException("Truncated BLOB payload.");
             var blob = new ValueBlob(blobRootId, value, flags);
             blob.HasBlobType = hasBlobType;
             blob.BlobType = blobType;
