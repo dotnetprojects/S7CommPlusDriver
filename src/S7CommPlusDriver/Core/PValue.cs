@@ -2666,7 +2666,7 @@ namespace S7CommPlusDriver
         byte[] Value;
 
         public bool HasBlobType; // Special
-        public byte BlobType;    // Special
+        public uint BlobType;    // Special
 
         public ValueBlob(UInt32 blobRootId, byte[] value) : this(blobRootId, value, 0)
         {
@@ -2725,7 +2725,7 @@ namespace S7CommPlusDriver
             UInt32 blobRootId;
             UInt32 blobSize;
             bool hasBlobType = false;
-            byte blobType = 0;
+            uint blobType = 0;
             byte[] value;
             if (!disableVlq)
             {
@@ -2743,15 +2743,22 @@ namespace S7CommPlusDriver
             {
                 hasBlobType = true;
                 S7p.DecodeUInt64(buffer, out _); // Don't use it for now. All bytes were zero so far.
-                S7p.DecodeByte(buffer, out blobType);
-                // - If BlobType value == 0x02 or 0x03, then follows a length specification and the number of bytes.
-                //   This is used in alarms and the associated values inside the blob-array.
-                // - If BlobType value == 0x00, then follows an ID/value list.
-                //   This is used in program transfer.
+                // Older S7-1500 alarm values use the two-byte VLQ 81 03.
+                if (disableVlq)
+                {
+                    if (S7p.DecodeByte(buffer, out byte type) == 0)
+                        throw new InvalidDataException("Missing BLOB type.");
+                    blobType = type;
+                }
+                else
+                {
+                    S7p.DecodeUInt32Vlq(buffer, out blobType);
+                }
                 switch (blobType)
                 {
                     case 0x02:
                     case 0x03:
+                    case 0x83:
                         // handling below is the same from here
                         break;
                     default:
@@ -2906,39 +2913,22 @@ namespace S7CommPlusDriver
 
         public static ValueBlobSparseArray Deserialize(Stream buffer, byte flags, bool disableVlq)
         {
-            Dictionary<UInt32, BlobEntry> value = new Dictionary<UInt32, BlobEntry>();
-            UInt32 k = 0;
-            BlobEntry v = new BlobEntry();
-            UInt32 blobSize = 0;
-            if (!disableVlq)
+            var value = new Dictionary<uint, BlobEntry>();
+            while (true)
             {
-                S7p.DecodeUInt32Vlq(buffer, out k);
-                while (k > 0)
+                uint key;
+                if (disableVlq)
                 {
-                    S7p.DecodeUInt32Vlq(buffer, out v.blobRootId);
-                    S7p.DecodeUInt32Vlq(buffer, out blobSize);
-                    v.value = new byte[blobSize];
-                    S7p.DecodeOctets(buffer, (int)blobSize, out v.value);
-                    v.value ??= Array.Empty<byte>();
-                    value.Add(k, v);
-
-                    S7p.DecodeUInt32Vlq(buffer, out k);
+                    if (S7p.DecodeUInt32(buffer, out key) == 0)
+                        throw new InvalidDataException("Missing sparse BLOB key.");
                 }
-            }
-            else
-            {
-                S7p.DecodeUInt32(buffer, out k);
-                while (k > 0)
-                {
-                    S7p.DecodeUInt32(buffer, out v.blobRootId);
-                    S7p.DecodeUInt32(buffer, out blobSize);
-                    v.value = new byte[blobSize];
-                    S7p.DecodeOctets(buffer, (int)blobSize, out v.value);
-                    v.value ??= Array.Empty<byte>();
-                    value.Add(k, v);
+                else
+                    S7p.DecodeUInt32Vlq(buffer, out key);
+                if (key == 0)
+                    break;
 
-                    S7p.DecodeUInt32(buffer, out k);
-                }
+                var blob = ValueBlob.Deserialize(buffer, flags, disableVlq);
+                value.Add(key, new BlobEntry { blobRootId = blob.BlobRootId, value = blob.GetValue() });
             }
             return new ValueBlobSparseArray(value, flags);
         }
