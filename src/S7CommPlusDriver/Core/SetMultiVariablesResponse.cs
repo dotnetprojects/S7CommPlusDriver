@@ -55,12 +55,33 @@ namespace S7CommPlusDriver
             while (itemnr > 0)
             {
                 ret += S7p.DecodeUInt64Vlq(buffer, out retval);
+                if (ErrorValues.ContainsKey(itemnr))
+                    throw new InvalidDataException($"Duplicate SetMultiVariables item {itemnr}.");
                 ErrorValues.Add(itemnr, retval);
                 ret += S7p.DecodeUInt32Vlq(buffer, out itemnr);
             }
             ret += S7p.DecodeUInt32Vlq(buffer, out uint iid);
             IntegrityId = iid;
             return ret;
+        }
+
+        internal bool TryApplyWriteErrors(List<ulong> errors, int startIndex, int itemCount)
+        {
+            // Only OMS (source bits 39..32 = 0) defines service result 19 as partial execution.
+            const ushort partialExecution = 19;
+            if (ReturnValue != 0 && ((byte)(ReturnValue >> 32) != 0 ||
+                (ushort)ReturnValue != partialExecution || ErrorValues.Count == 0))
+                return false;
+
+            // Validate the entire chunk before updating any caller-visible results.
+            foreach (var item in ErrorValues)
+            {
+                if (item.Key == 0 || item.Key > itemCount || (ReturnValue != 0 && item.Value == 0))
+                    return false;
+            }
+            foreach (var item in ErrorValues)
+                errors[startIndex + (int)item.Key - 1] = item.Value;
+            return true;
         }
 
         public override string ToString()

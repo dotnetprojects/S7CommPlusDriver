@@ -1780,26 +1780,23 @@ namespace S7CommPlusDriver
                     return res;
                 }
 
-                var setMultiVarRes = SetMultiVariablesResponse.DeserializeFromPdu(m_ReceivedPDU);
+                SetMultiVariablesResponse setMultiVarRes;
+                try
+                {
+                    setMultiVarRes = SetMultiVariablesResponse.DeserializeFromPdu(m_ReceivedPDU);
+                }
+                catch (InvalidDataException ex)
+                {
+                    m_LastErrorDetail = $"Invalid SetMultiVariables response: {ex.Message}";
+                    return S7Consts.errIsoInvalidPDU;
+                }
                 res = checkResponseWithIntegrity(setMultiVarReq, setMultiVarRes);
                 if (res != 0)
-                {
                     return res;
-                }
-                // ReturnValue shows also an error, if only one single variable could not be written
-                if (setMultiVarRes.ReturnValue != 0)
+                if (!setMultiVarRes.TryApplyWriteErrors(errors, chunk_startIndex, count_perChunk))
                 {
-                    Trace.WriteLine("S7CommPlusProtocolSession - WriteValues: Write with errors. ReturnValue=" + setMultiVarRes.ReturnValue);
-                    if (setMultiVarRes.ErrorValues.Count == 0)
-                    {
-                        m_LastErrorDetail = $"PLC rejected SetMultiVariables with return value 0x{setMultiVarRes.ReturnValue:X16}.";
-                        return S7Consts.errCliFunctionRefused;
-                    }
-                }
-
-                foreach (var ev in setMultiVarRes.ErrorValues)
-                {
-                    errors[chunk_startIndex + (int)ev.Key - 1] = ev.Value;
+                    m_LastErrorDetail = $"SetMultiVariables failed or returned invalid item errors (return value 0x{setMultiVarRes.ReturnValue:X16}).";
+                    return S7Consts.errCliFunctionRefused;
                 }
                 chunk_startIndex += count_perChunk;
 
