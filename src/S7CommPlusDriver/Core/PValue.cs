@@ -69,6 +69,13 @@ namespace S7CommPlusDriver
                 S7p.DecodeByte(buffer, out datatype);
             }
 
+            if (datatype == Datatype.Blob)
+            {
+                int shape = flags & (FLAGS_ARRAY | FLAGS_ADDRESSARRAY | FLAGS_SPARSEARRAY);
+                if (shape != 0 && (shape & (shape - 1)) != 0)
+                    throw new InvalidDataException($"Conflicting BLOB array flags 0x{flags:X2}.");
+            }
+
             // Controllers may combine the collection-shape bit with additional transport flags (for example 0x80).
             // Test the shape bits instead of requiring byte equality so lifecycle notifications remain decodable.
             if ((flags & (FLAGS_ARRAY | FLAGS_ADDRESSARRAY)) != 0)
@@ -2870,15 +2877,16 @@ namespace S7CommPlusDriver
 
         public static ValueBlobArray Deserialize(Stream buffer, byte flags, bool disableVlq)
         {
-            UInt32 size = 0;
+            uint size;
             if (!disableVlq)
-            {
                 S7p.DecodeUInt32Vlq(buffer, out size);
-            }
-            else
-            {
-                S7p.DecodeUInt32(buffer, out size);
-            }
+            else if (S7p.DecodeUInt32(buffer, out size) == 0)
+                throw new InvalidDataException("Missing BLOB array count.");
+
+            // Even an empty element requires a root id and a length.
+            int minimumBytes = disableVlq ? 8 : 2;
+            if (size > (buffer.Length - buffer.Position) / minimumBytes)
+                throw new InvalidDataException("BLOB array count exceeds the remaining payload.");
             ValueBlob[] value = new ValueBlob[size];
             for (int i = 0; i < size; i++)
             {
@@ -2963,6 +2971,8 @@ namespace S7CommPlusDriver
                 if (key == 0)
                     break;
 
+                if (value.ContainsKey(key))
+                    throw new InvalidDataException($"Duplicate sparse BLOB key {key}.");
                 var blob = ValueBlob.Deserialize(buffer, flags, disableVlq);
                 value.Add(key, new BlobEntry { blobRootId = blob.BlobRootId, value = blob.GetValue() });
             }
